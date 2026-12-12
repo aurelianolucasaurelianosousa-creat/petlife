@@ -6,6 +6,8 @@ use App\Models\TaskSeries;
 use App\Models\User;
 use App\Modules\Tasks\Enums\TaskStatus;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 
 function createTaskFor(User $user, Pet $pet, array $overrides = []): Task
@@ -245,115 +247,6 @@ it('ends pet recurring series on archive and preserves tasks across resolution a
         ->and($user->tasks()->orderBy('id')->pluck('id')->all())->toBe($originalTaskIds);
 });
 
-it('does not expose mismatched pet or series data in task reads', function () {
-    CarbonImmutable::setTestNow('2026-12-11 10:00:00');
-    $owner = User::factory()->create();
-    $ownerPet = $owner->pets()->create([
-        'name' => 'Rex',
-        'species' => 'dog',
-    ]);
-    $anotherOwnerPet = $owner->pets()->create([
-        'name' => 'Tico',
-        'species' => 'dog',
-    ]);
-    $other = User::factory()->create();
-    $otherPet = $other->pets()->create([
-        'name' => 'Luna',
-        'species' => 'cat',
-    ]);
-    $foreignSeries = $other->taskSeries()->create([
-        'pet_id' => $ownerPet->id,
-        'title' => 'Série de outro usuário',
-        'frequency' => 'weekly',
-        'start_date' => '2026-12-11',
-    ]);
-    $mismatchedPetSeries = $owner->taskSeries()->create([
-        'pet_id' => $anotherOwnerPet->id,
-        'title' => 'Série de outro pet',
-        'frequency' => 'daily',
-        'start_date' => '2026-12-11',
-    ]);
-    $taskWithForeignPet = createTaskFor($owner, $otherPet, [
-        'scheduled_date' => '2026-12-11',
-    ]);
-    $taskWithForeignSeries = createTaskFor($owner, $ownerPet, [
-        'task_series_id' => $foreignSeries->id,
-        'occurrence_number' => 1,
-        'scheduled_date' => '2026-12-11',
-    ]);
-    $taskWithMismatchedPetSeries = createTaskFor($owner, $ownerPet, [
-        'task_series_id' => $mismatchedPetSeries->id,
-        'occurrence_number' => 1,
-        'scheduled_date' => '2026-12-11',
-    ]);
-    $this->actingAs($owner);
-
-    $this->get(route('tasks.show', $taskWithForeignPet))
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->where('task.pet_id', null)
-            ->where('task.pet_name', 'Pet indisponível')
-            ->where('task.series_id', null)
-            ->where('task.series_frequency', null)
-            ->where('task.series_frequency_label', null)
-            ->where('task.series_active', false)
-            ->where('task.occurrence_number', null));
-
-    $this->get(route('tasks.show', $taskWithForeignSeries))
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->where('task.pet_id', $ownerPet->id)
-            ->where('task.pet_name', 'Rex')
-            ->where('task.series_id', null)
-            ->where('task.series_frequency', null)
-            ->where('task.series_frequency_label', null)
-            ->where('task.series_active', false)
-            ->where('task.occurrence_number', null));
-
-    $this->get(route('tasks.show', $taskWithMismatchedPetSeries))
-        ->assertOk()
-        ->assertInertia(fn (Assert $page) => $page
-            ->where('task.pet_id', $ownerPet->id)
-            ->where('task.pet_name', 'Rex')
-            ->where('task.series_id', null)
-            ->where('task.series_frequency', null)
-            ->where('task.series_frequency_label', null)
-            ->where('task.series_active', false)
-            ->where('task.occurrence_number', null));
-
-    $response = $this->getJson(route('api.task-progress.index', [
-        'from' => '2026-12-11',
-        'to' => '2026-12-11',
-    ]))->assertOk();
-    $history = collect($response->json('history.data'))->keyBy('id');
-    $foreignPetTaskData = $history->get($taskWithForeignPet->id);
-    $foreignUserSeriesTaskData = $history->get($taskWithForeignSeries->id);
-    $mismatchedPetSeriesTaskData = $history->get($taskWithMismatchedPetSeries->id);
-
-    expect($foreignPetTaskData['pet_id'])->toBeNull()
-        ->and($foreignPetTaskData['pet_name'])->toBe('Pet indisponível')
-        ->and($foreignPetTaskData['pet_archived'])->toBeNull()
-        ->and($foreignPetTaskData['series_id'])->toBeNull()
-        ->and($foreignPetTaskData['series_frequency'])->toBeNull()
-        ->and($foreignPetTaskData['occurrence_number'])->toBeNull()
-        ->and($foreignUserSeriesTaskData['pet_id'])->toBe($ownerPet->id)
-        ->and($foreignUserSeriesTaskData['pet_name'])->toBe('Rex')
-        ->and($foreignUserSeriesTaskData['series_id'])->toBeNull()
-        ->and($foreignUserSeriesTaskData['series_frequency'])->toBeNull()
-        ->and($foreignUserSeriesTaskData['occurrence_number'])->toBeNull()
-        ->and($mismatchedPetSeriesTaskData['pet_id'])->toBe($ownerPet->id)
-        ->and($mismatchedPetSeriesTaskData['pet_name'])->toBe('Rex')
-        ->and($mismatchedPetSeriesTaskData['series_id'])->toBeNull()
-        ->and($mismatchedPetSeriesTaskData['series_frequency'])->toBeNull()
-        ->and($mismatchedPetSeriesTaskData['occurrence_number'])->toBeNull();
-
-    expect($response->getContent())->not->toContain('Luna')
-        ->and($response->getContent())->not->toContain('weekly')
-        ->and($response->getContent())->not->toContain('daily');
-
-    CarbonImmutable::setTestNow();
-});
-
 it('edits only the current occurrence and preserves the series template for the next one', function () {
     CarbonImmutable::setTestNow('2026-12-04 10:00:00');
     $user = User::factory()->create();
@@ -410,42 +303,447 @@ it('isolates task details, updates, completion and filters by user', function ()
             ->missing('tasks.data.1'));
 });
 
-it('returns not found and preserves task data when a recurring ownership chain is inconsistent', function () {
+it('enforces task and series ownership relationships in the database', function () {
     $owner = User::factory()->create();
-    $ownerPet = $owner->pets()->create([
-        'name' => 'Rex',
-        'species' => 'dog',
-    ]);
-    $other = User::factory()->create();
-    $otherPet = $other->pets()->create([
+    $pet = $owner->pets()->create(['name' => 'Rex', 'species' => 'dog']);
+    $anotherPet = $owner->pets()->create(['name' => 'Tico', 'species' => 'dog']);
+    $otherPet = User::factory()->create()->pets()->create([
         'name' => 'Luna',
         'species' => 'cat',
     ]);
-    $otherTask = createRecurringTaskFor($other, $otherPet, 'weekly', '2026-12-10');
-    $taskWithOtherUsersSeries = createTaskFor($owner, $ownerPet, [
-        'task_series_id' => $otherTask->task_series_id,
+
+    $oneTimeTask = createTaskFor($owner, $pet);
+    $seriesTask = createRecurringTaskFor($owner, $pet, 'weekly', now()->toDateString());
+
+    expect($oneTimeTask->task_series_id)->toBeNull()
+        ->and($oneTimeTask->pet->is($pet))->toBeTrue()
+        ->and($seriesTask->series->pet->is($pet))->toBeTrue()
+        ->and($seriesTask->series->user->is($owner))->toBeTrue();
+
+    expect(fn () => $owner->taskSeries()->create([
+        'pet_id' => $otherPet->id,
+        'title' => 'Série incompatível',
+        'frequency' => 'weekly',
+        'start_date' => now()->toDateString(),
+    ]))->toThrow(QueryException::class);
+
+    expect(fn () => createTaskFor($owner, $otherPet))
+        ->toThrow(QueryException::class);
+
+    $anotherPetSeries = createRecurringTaskFor(
+        $owner,
+        $anotherPet,
+        'daily',
+        now()->toDateString(),
+    )->series;
+
+    expect(fn () => createTaskFor($owner, $pet, [
+        'task_series_id' => $anotherPetSeries->id,
         'occurrence_number' => 2,
+    ]))->toThrow(QueryException::class);
+
+    expect(fn () => DB::table('tasks')
+        ->where('id', $oneTimeTask->id)
+        ->update(['task_series_id' => $anotherPetSeries->id]))
+        ->toThrow(QueryException::class);
+
+    expect(fn () => DB::table('task_series')
+        ->where('id', $anotherPetSeries->id)
+        ->update(['pet_id' => $pet->id]))
+        ->toThrow(QueryException::class);
+
+    $otherPetSeries = createRecurringTaskFor(
+        $otherPet->user,
+        $otherPet,
+        'daily',
+        now()->toDateString(),
+    )->series;
+
+    expect(fn () => createTaskFor($owner, $pet, [
+        'task_series_id' => $otherPetSeries->id,
+        'occurrence_number' => 2,
+    ]))->toThrow(QueryException::class);
+
+    DB::table('task_series')->where('id', $seriesTask->task_series_id)->delete();
+
+    expect($seriesTask->fresh()->task_series_id)->toBeNull()
+        ->and($seriesTask->fresh()->status)->toBe(TaskStatus::Pending);
+});
+
+it('serializes task creation against concurrent series ownership changes on MySQL', function () {
+    $connection = DB::connection();
+    if ($connection->getDriverName() !== 'mysql') {
+        test()->markTestSkipped(
+            "Requires MySQL 8; the configured database driver is [{$connection->getDriverName()}].",
+        );
+    }
+
+    if (! extension_loaded('pcntl') || ! extension_loaded('posix')) {
+        test()->markTestSkipped('Requires the pcntl and posix PHP extensions for process-level concurrency.');
+    }
+
+    $serverVersion = (string) DB::selectOne('SELECT VERSION() AS version')->version;
+    if (! preg_match('/^8\./', $serverVersion)) {
+        test()->markTestSkipped("Requires MySQL 8; detected server version [{$serverVersion}].");
+    }
+
+    $databaseName = $connection->getDatabaseName();
+    $tableEngines = DB::table('information_schema.TABLES')
+        ->where('TABLE_SCHEMA', $databaseName)
+        ->whereIn('TABLE_NAME', ['pets', 'task_series', 'tasks'])
+        ->pluck('ENGINE', 'TABLE_NAME');
+    $unsupportedTables = collect(['pets', 'task_series', 'tasks'])
+        ->filter(fn (string $table): bool => strtolower((string) $tableEngines->get($table)) !== 'innodb')
+        ->values()
+        ->all();
+
+    if ($tableEngines->count() !== 3 || $unsupportedTables !== []) {
+        test()->markTestSkipped(
+            'Requires InnoDB for pets, task_series, and tasks; unsupported or missing tables: '
+            .implode(', ', $unsupportedTables).'.',
+        );
+    }
+
+    $connectionName = 'task_integrity_concurrency';
+    $observerConnectionName = 'task_integrity_observer';
+    config([
+        "database.connections.{$connectionName}" => config('database.connections.mysql'),
+        "database.connections.{$observerConnectionName}" => config('database.connections.mysql'),
     ]);
-    $taskWithOtherUsersPet = createRecurringTaskFor($owner, $otherPet, 'daily', '2026-12-10');
-    $oneTimeTaskWithOtherUsersPet = createTaskFor($owner, $otherPet, ['title' => 'Tarefa isolada']);
-    $ownerTaskCount = $owner->tasks()->count();
-    $otherTaskCount = $other->tasks()->count();
-    $otherSeriesTaskCount = $other->taskSeries()->firstOrFail()->tasks()->count();
-    $ownerForeignPetSeriesTaskCount = $owner->taskSeries()->where('pet_id', $otherPet->id)->firstOrFail()->tasks()->count();
-    $this->actingAs($owner);
+    DB::purge($connectionName);
+    DB::purge($observerConnectionName);
 
-    $this->patch(route('tasks.complete', $taskWithOtherUsersSeries))->assertNotFound();
-    $this->patch(route('tasks.complete', $taskWithOtherUsersPet))->assertNotFound();
-    $this->patch(route('tasks.complete', $oneTimeTaskWithOtherUsersPet))->assertNotFound();
+    $userId = null;
+    $firstPetId = null;
+    $secondPetId = null;
+    $seriesId = null;
+    $sockets = null;
+    $childPid = null;
+    $childStatus = 0;
+    $childReaped = false;
+    $writer = null;
+    $transactionOpen = false;
+    $childResult = null;
+    $firstAttemptMessage = null;
+    $lockWaitObserved = false;
+    $parentConnectionId = null;
+    $socketTimeoutSeconds = 15;
+    $readSocketLine = static function ($socket, string $phase) use ($socketTimeoutSeconds): string {
+        $deadline = microtime(true) + $socketTimeoutSeconds;
+        $line = '';
 
-    expect($taskWithOtherUsersSeries->fresh()->status)->toBe(TaskStatus::Pending)
-        ->and($taskWithOtherUsersPet->fresh()->status)->toBe(TaskStatus::Pending)
-        ->and($oneTimeTaskWithOtherUsersPet->fresh()->status)->toBe(TaskStatus::Pending)
-        ->and($owner->tasks()->count())->toBe($ownerTaskCount)
-        ->and($other->tasks()->count())->toBe($otherTaskCount)
-        ->and($other->taskSeries()->firstOrFail()->tasks()->count())->toBe($otherSeriesTaskCount)
-        ->and($owner->taskSeries()->where('pet_id', $otherPet->id)->firstOrFail()->tasks()->count())
-        ->toBe($ownerForeignPetSeriesTaskCount);
+        while (true) {
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0) {
+                throw new RuntimeException("Timed out waiting for {$phase}.");
+            }
+
+            $seconds = (int) $remaining;
+            $microseconds = (int) (($remaining - $seconds) * 1_000_000);
+            $readSockets = [$socket];
+            $writeSockets = null;
+            $exceptSockets = null;
+            $ready = stream_select($readSockets, $writeSockets, $exceptSockets, $seconds, $microseconds);
+
+            if ($ready === false) {
+                throw new RuntimeException("Unable to wait for {$phase}.");
+            }
+            if ($ready === 0) {
+                throw new RuntimeException("Timed out waiting for {$phase}.");
+            }
+
+            $character = fread($socket, 1);
+            if ($character === false || $character === '') {
+                throw new RuntimeException("Socket closed while waiting for {$phase}.");
+            }
+            if ($character === "\n") {
+                return rtrim($line, "\r");
+            }
+
+            $line .= $character;
+        }
+    };
+    $writeSocketLine = static function ($socket, string $line, string $phase) use ($socketTimeoutSeconds): void {
+        $message = $line."\n";
+        $deadline = microtime(true) + $socketTimeoutSeconds;
+        $offset = 0;
+        $messageLength = strlen($message);
+
+        while ($offset < $messageLength) {
+            $remaining = $deadline - microtime(true);
+            if ($remaining <= 0) {
+                throw new RuntimeException("Timed out sending {$phase}.");
+            }
+
+            $seconds = (int) $remaining;
+            $microseconds = (int) (($remaining - $seconds) * 1_000_000);
+            $readSockets = null;
+            $writeSockets = [$socket];
+            $exceptSockets = null;
+            $ready = stream_select($readSockets, $writeSockets, $exceptSockets, $seconds, $microseconds);
+
+            if ($ready === false) {
+                throw new RuntimeException("Unable to wait to send {$phase}.");
+            }
+            if ($ready === 0) {
+                throw new RuntimeException("Timed out sending {$phase}.");
+            }
+
+            $written = fwrite($socket, substr($message, $offset));
+            if ($written === false || $written === 0) {
+                throw new RuntimeException("Unable to send {$phase}.");
+            }
+
+            $offset += $written;
+        }
+
+        if (! fflush($socket)) {
+            throw new RuntimeException("Unable to flush {$phase}.");
+        }
+    };
+
+    try {
+        $setup = DB::connection($connectionName);
+        $timestamp = now();
+        $userId = $setup->table('users')->insertGetId([
+            'name' => 'Concurrency owner',
+            'email' => fake()->unique()->safeEmail(),
+            'password' => 'test-password-hash',
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ]);
+        $firstPetId = $setup->table('pets')->insertGetId([
+            'user_id' => $userId,
+            'name' => 'First pet',
+            'species' => 'dog',
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ]);
+        $secondPetId = $setup->table('pets')->insertGetId([
+            'user_id' => $userId,
+            'name' => 'Second pet',
+            'species' => 'dog',
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ]);
+        $seriesId = $setup->table('task_series')->insertGetId([
+            'user_id' => $userId,
+            'pet_id' => $firstPetId,
+            'title' => 'Recurring task',
+            'frequency' => 'weekly',
+            'start_date' => $timestamp->toDateString(),
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ]);
+        DB::disconnect($connectionName);
+
+        $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($sockets === false) {
+            throw new RuntimeException('Unable to create sockets for the MySQL concurrency test.');
+        }
+
+        [$parentSocket, $childSocket] = $sockets;
+
+        $childPid = pcntl_fork();
+        if ($childPid === -1) {
+            throw new RuntimeException('Unable to fork the MySQL concurrency test process.');
+        }
+
+        if ($childPid === 0) {
+            fclose($parentSocket);
+
+            try {
+                $childConnection = DB::connection($connectionName);
+                $childConnection->statement('SET SESSION innodb_lock_wait_timeout = 2');
+                $connectionId = (int) $childConnection->selectOne('SELECT CONNECTION_ID() AS id')->id;
+                $writeSocketLine($childSocket, "READY:{$connectionId}", 'child readiness');
+
+                if ($readSocketLine($childSocket, 'GO signal') !== 'GO') {
+                    throw new RuntimeException('MySQL concurrency worker did not receive its start signal.');
+                }
+
+                $insertTask = static function () use ($childConnection, $userId, $firstPetId, $seriesId, $timestamp): void {
+                    $childConnection->table('tasks')->insert([
+                        'user_id' => $userId,
+                        'pet_id' => $firstPetId,
+                        'task_series_id' => $seriesId,
+                        'occurrence_number' => 1,
+                        'title' => 'Concurrent task',
+                        'scheduled_date' => $timestamp->toDateString(),
+                        'created_at' => $timestamp,
+                        'updated_at' => $timestamp,
+                    ]);
+                };
+
+                try {
+                    $insertTask();
+                    $firstAttemptResult = 'INSERTED';
+                } catch (QueryException $exception) {
+                    $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+                    $errorNumber = (int) ($exception->errorInfo[1] ?? 0);
+                    $firstAttemptResult = $sqlState === 'HY000' && $errorNumber === 1205
+                        ? 'LOCK_TIMEOUT:1205'
+                        : "FIRST_ERROR:SQLSTATE:{$sqlState}:{$errorNumber}";
+                }
+
+                $writeSocketLine($childSocket, "ATTEMPT:{$firstAttemptResult}", 'first attempt result');
+
+                if ($readSocketLine($childSocket, 'CONTINUE signal') !== 'CONTINUE') {
+                    throw new RuntimeException('MySQL concurrency worker did not receive its continuation signal.');
+                }
+
+                if ($firstAttemptResult !== 'LOCK_TIMEOUT:1205') {
+                    $childResult = "UNEXPECTED_FIRST_ATTEMPT:{$firstAttemptResult}";
+                } else {
+                    try {
+                        $insertTask();
+                        $childResult = 'INSERTED_ON_RETRY';
+                    } catch (QueryException $exception) {
+                        $sqlState = (string) ($exception->errorInfo[0] ?? $exception->getCode());
+                        $childResult = $sqlState === '45000'
+                            ? 'REJECTED:45000'
+                            : "ERROR:SQLSTATE:{$sqlState}";
+                    }
+                }
+            } catch (Throwable $exception) {
+                $childResult = 'ERROR:'.get_class($exception);
+            }
+
+            $writeSocketLine($childSocket, "RESULT:{$childResult}", 'child result');
+
+            // Avoid destructing inherited PDO connections in the forked process.
+            if (! posix_kill(getmypid(), SIGKILL)) {
+                exit(1);
+            }
+        }
+
+        fclose($childSocket);
+
+        $readyMessage = $readSocketLine($parentSocket, 'child readiness');
+        if (! preg_match('/^READY:(\d+)$/', $readyMessage, $matches)) {
+            throw new RuntimeException("MySQL concurrency worker failed to start: {$readyMessage}");
+        }
+        $childConnectionId = (int) $matches[1];
+
+        $writer = DB::connection($connectionName);
+        $parentConnectionId = (int) $writer->selectOne('SELECT CONNECTION_ID() AS id')->id;
+        $writer->beginTransaction();
+        $transactionOpen = true;
+        $writer->table('task_series')->where('id', $seriesId)->update([
+            'pet_id' => $secondPetId,
+            'updated_at' => now(),
+        ]);
+
+        $writeSocketLine($parentSocket, 'GO', 'GO signal');
+        $firstAttemptMessage = $readSocketLine($parentSocket, 'first attempt result');
+        if ($firstAttemptMessage !== 'ATTEMPT:LOCK_TIMEOUT:1205') {
+            throw new RuntimeException(
+                "Expected the child insert to wait for the ownership lock and return error 1205; got [{$firstAttemptMessage}].",
+            );
+        }
+        $lockWaitObserved = true;
+
+        $writer->commit();
+        $transactionOpen = false;
+        $writeSocketLine($parentSocket, 'CONTINUE', 'CONTINUE signal');
+
+        $childResultMessage = $readSocketLine($parentSocket, 'child result');
+        if (! str_starts_with($childResultMessage, 'RESULT:')) {
+            throw new RuntimeException("Unexpected MySQL concurrency worker response: {$childResultMessage}");
+        }
+        $childResult = substr($childResultMessage, strlen('RESULT:'));
+
+        $waitResult = pcntl_waitpid($childPid, $childStatus, WNOHANG);
+        if ($waitResult === 0) {
+            if (! posix_kill($childPid, SIGKILL)) {
+                throw new RuntimeException('Unable to terminate the MySQL concurrency worker.');
+            }
+            $waitResult = pcntl_waitpid($childPid, $childStatus);
+        }
+        if ($waitResult !== $childPid) {
+            throw new RuntimeException('Unable to reap the MySQL concurrency worker.');
+        }
+        $childReaped = true;
+
+        $observer = DB::connection($observerConnectionName);
+        $seriesPetId = (int) $observer->table('task_series')
+            ->where('id', $seriesId)
+            ->value('pet_id');
+        $incompatibleTaskExists = $observer->table('tasks')
+            ->join('task_series', 'task_series.id', '=', 'tasks.task_series_id')
+            ->where('task_series.id', $seriesId)
+            ->where(function ($query): void {
+                $query->whereColumn('tasks.user_id', '!=', 'task_series.user_id')
+                    ->orWhereColumn('tasks.pet_id', '!=', 'task_series.pet_id');
+            })
+            ->exists();
+        $concurrentTaskExists = $observer->table('tasks')
+            ->where('user_id', $userId)
+            ->where('pet_id', $firstPetId)
+            ->where('task_series_id', $seriesId)
+            ->where('title', 'Concurrent task')
+            ->exists();
+
+        expect($parentConnectionId)->not->toBe($childConnectionId)
+            ->and($lockWaitObserved)->toBeTrue()
+            ->and($childResult)->toBe('REJECTED:45000')
+            ->and($seriesPetId)->toBe((int) $secondPetId)
+            ->and($incompatibleTaskExists)->toBeFalse()
+            ->and($concurrentTaskExists)->toBeFalse();
+    } finally {
+        $cleanupError = null;
+
+        if ($childPid !== null && $childPid > 0 && ! $childReaped) {
+            try {
+                $signalSent = posix_kill($childPid, SIGKILL);
+                $waitResult = pcntl_waitpid($childPid, $childStatus, WNOHANG);
+                if ($waitResult === 0 && $signalSent) {
+                    $waitResult = pcntl_waitpid($childPid, $childStatus);
+                }
+                if ($waitResult !== $childPid) {
+                    throw new RuntimeException('Unable to stop and reap the MySQL concurrency worker.');
+                }
+                $childReaped = true;
+            } catch (Throwable $exception) {
+                $cleanupError = $exception;
+            }
+        }
+
+        if ($transactionOpen && $writer !== null) {
+            try {
+                $writer->rollBack();
+            } catch (Throwable $exception) {
+                $cleanupError ??= $exception;
+            }
+        }
+
+        if (is_array($sockets)) {
+            foreach ($sockets as $socket) {
+                if (is_resource($socket)) {
+                    fclose($socket);
+                }
+            }
+        }
+
+        try {
+            if ($userId !== null) {
+                $cleanup = DB::connection($connectionName);
+                $cleanup->table('tasks')->where('user_id', $userId)->delete();
+                $cleanup->table('task_series')->where('user_id', $userId)->delete();
+                $cleanup->table('pets')->where('user_id', $userId)->delete();
+                $cleanup->table('users')->where('id', $userId)->delete();
+            }
+        } catch (Throwable $exception) {
+            $cleanupError ??= $exception;
+        } finally {
+            DB::purge($connectionName);
+            DB::purge($observerConnectionName);
+        }
+
+        if ($cleanupError !== null) {
+            throw $cleanupError;
+        }
+    }
 });
 
 it('filters tasks by pet, date and overdue status', function () {
