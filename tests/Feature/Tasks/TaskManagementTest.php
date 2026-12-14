@@ -4,6 +4,9 @@ use App\Models\Pet;
 use App\Models\Task;
 use App\Models\TaskSeries;
 use App\Models\User;
+use App\Modules\Pets\Needs\Actions\InitializePetNeeds;
+use App\Modules\Pets\Needs\Actions\RewardPetHappiness;
+use App\Modules\Tasks\Actions\ResolveTask;
 use App\Modules\Tasks\Enums\TaskStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -128,6 +131,117 @@ it('creates the next weekly occurrence after completing the current task', funct
         ->and($next->scheduled_time)->toStartWith('09:00')
         ->and($next->title)->toBe('Passear')
         ->and($user->tasks()->count())->toBe(2);
+});
+
+it('rewards happiness after applying elapsed decay and resets its anchor', function () {
+    $resolvedAt = CarbonImmutable::parse('2026-12-13 12:00:00', 'America/Sao_Paulo');
+    CarbonImmutable::setTestNow($resolvedAt);
+
+    try {
+        $user = User::factory()->create();
+        $pet = $user->pets()->create(['name' => 'Rex', 'species' => 'dog']);
+        app(InitializePetNeeds::class)->execute($pet);
+
+        $happiness = $pet->needStates()->where('need_key', 'happiness')->firstOrFail();
+        $originalAnchor = $resolvedAt->subDay();
+        $happiness->update([
+            'value' => '80.00',
+            'anchored_at' => $originalAnchor,
+        ]);
+        $task = createTaskFor($user, $pet);
+
+        $this->actingAs($user)
+            ->patch(route('tasks.complete', $task))
+            ->assertRedirect(route('tasks.index'));
+
+        $happiness->refresh();
+
+        expect($happiness->value)->toBe('35.00')
+            ->and($happiness->anchored_at->equalTo($resolvedAt))->toBeTrue()
+            ->and($happiness->is_frozen)->toBeFalse()
+            ->and($task->fresh()->completed_at->equalTo($resolvedAt))->toBeTrue();
+    } finally {
+        CarbonImmutable::setTestNow();
+    }
+});
+
+it('caps task happiness rewards at one hundred', function () {
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(['name' => 'Mimi', 'species' => 'cat']);
+    app(InitializePetNeeds::class)->execute($pet);
+    $pet->needStates()->where('need_key', 'happiness')->update([
+        'value' => '98.00',
+        'anchored_at' => CarbonImmutable::now((string) config('app.timezone')),
+    ]);
+    $task = createTaskFor($user, $pet);
+
+    $this->actingAs($user)
+        ->patch(route('tasks.complete', $task))
+        ->assertRedirect(route('tasks.index'));
+
+    expect($pet->needStates()->where('need_key', 'happiness')->value('value'))
+        ->toBe('100.00');
+});
+
+it('does not reward a task more than once or reward a task that was already completed', function () {
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(['name' => 'Luna', 'species' => 'cat']);
+    app(InitializePetNeeds::class)->execute($pet);
+    $happiness = $pet->needStates()->where('need_key', 'happiness')->firstOrFail();
+    $happiness->update([
+        'value' => '60.00',
+        'anchored_at' => CarbonImmutable::now((string) config('app.timezone')),
+    ]);
+    $task = createTaskFor($user, $pet);
+    $this->actingAs($user);
+
+    $this->patch(route('tasks.complete', $task))->assertRedirect(route('tasks.index'));
+    $happiness->refresh();
+    $valueAfterFirstCompletion = $happiness->value;
+    $anchorAfterFirstCompletion = $happiness->anchored_at;
+
+    $this->patch(route('tasks.complete', $task))->assertForbidden();
+
+    $happiness->refresh();
+    expect($happiness->value)->toBe($valueAfterFirstCompletion)
+        ->and($happiness->anchored_at->equalTo($anchorAfterFirstCompletion))->toBeTrue();
+
+    $alreadyCompletedTask = createTaskFor($user, $pet, [
+        'status' => TaskStatus::Completed,
+        'completed_at' => CarbonImmutable::now((string) config('app.timezone')),
+    ]);
+    $this->patch(route('tasks.complete', $alreadyCompletedTask))->assertForbidden();
+    $happiness->refresh();
+
+    expect($happiness->value)->toBe($valueAfterFirstCompletion)
+        ->and($happiness->anchored_at->equalTo($anchorAfterFirstCompletion))->toBeTrue();
+});
+
+it('rolls back task completion when the happiness reward fails', function () {
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(['name' => 'Nemo', 'species' => 'fish']);
+    app(InitializePetNeeds::class)->execute($pet);
+    $happiness = $pet->needStates()->where('need_key', 'happiness')->firstOrFail();
+    $happiness->update([
+        'value' => '72.00',
+        'anchored_at' => CarbonImmutable::now((string) config('app.timezone')),
+    ]);
+    $originalAnchor = $happiness->anchored_at;
+    $task = createTaskFor($user, $pet);
+
+    $reward = Mockery::mock(RewardPetHappiness::class);
+    $reward->shouldReceive('execute')
+        ->once()
+        ->andThrow(new RuntimeException('Happiness reward failed.'));
+    $this->app->instance(RewardPetHappiness::class, $reward);
+
+    expect(fn () => app(ResolveTask::class)->execute($task, TaskStatus::Completed))
+        ->toThrow(RuntimeException::class, 'Happiness reward failed.');
+
+    expect($task->fresh()->status)->toBe(TaskStatus::Pending)
+        ->and($task->fresh()->completed_at)->toBeNull()
+        ->and($happiness->fresh()->value)->toBe('72.00')
+        ->and($happiness->fresh()->anchored_at->equalTo($originalAnchor))->toBeTrue();
 });
 
 it('skips elapsed daily occurrences and uses the configured timezone', function () {

@@ -4,6 +4,7 @@ namespace App\Modules\Pets\Actions;
 
 use App\Models\Pet;
 use App\Models\User;
+use App\Modules\Pets\Needs\Actions\InitializePetNeeds;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -13,6 +14,8 @@ use Throwable;
 
 class CreatePet
 {
+    public function __construct(private InitializePetNeeds $initializePetNeeds) {}
+
     /**
      * @param  array<string, mixed>  $data
      */
@@ -30,9 +33,12 @@ class CreatePet
         }
 
         try {
-            return DB::transaction(
-                fn (): Pet => $owner->pets()->create([...$data, 'photo_path' => $photoPath])
-            );
+            return DB::transaction(function () use ($owner, $data, $photoPath): Pet {
+                $pet = $owner->pets()->create([...$data, 'photo_path' => $photoPath]);
+                $this->initializePetNeeds->execute($pet);
+
+                return $pet;
+            });
         } catch (Throwable $exception) {
             $this->removeStoredPhoto($photoPath);
 

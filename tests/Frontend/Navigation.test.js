@@ -33,7 +33,7 @@ describe('Dashboard navigation', () => {
 });
 
 describe('archived pets navigation', () => {
-    it('links to both health and development histories', () => {
+    it('links to the development history', () => {
         const wrapper = mount(PetsPage, {
             props: {
                 archived: true,
@@ -56,7 +56,6 @@ describe('archived pets navigation', () => {
             },
         });
 
-        expect(wrapper.find('a[href="/pets/7/health-records"]').text()).toBe('Histórico de saúde');
         expect(wrapper.find('a[href="/pets/7/development"]').text()).toBe('Desenvolvimento');
     });
 });

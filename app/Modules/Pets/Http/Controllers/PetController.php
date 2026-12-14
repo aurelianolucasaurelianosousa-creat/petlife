@@ -5,6 +5,7 @@ namespace App\Modules\Pets\Http\Controllers;
 use App\Http\Controllers\Controller;
 use App\Models\Pet;
 use App\Models\User;
+use App\Modules\Focus\Services\FocusStreakService;
 use App\Modules\Pets\Actions\ArchivePet;
 use App\Modules\Pets\Actions\CreatePet;
 use App\Modules\Pets\Actions\RestorePet;
@@ -13,6 +14,10 @@ use App\Modules\Pets\Enums\PetSex;
 use App\Modules\Pets\Enums\PetSpecies;
 use App\Modules\Pets\Http\Requests\StorePetRequest;
 use App\Modules\Pets\Http\Requests\UpdatePetRequest;
+use App\Modules\Pets\Needs\Services\PetNeedsReader;
+use App\Modules\Progress\PetDevelopment\Models\PetMilestone;
+use App\Modules\Progress\TaskProgress\Services\TaskProgressService;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -65,13 +70,43 @@ class PetController extends Controller
         return to_route('pets.show', $pet)->with('status', 'Pet cadastrado com sucesso.');
     }
 
-    public function show(Request $request, string $pet): Response
-    {
-        $pet = $request->user()->pets()->withTrashed()->findOrFail($pet);
+    public function show(
+        Request $request,
+        string $pet,
+        PetNeedsReader $petNeedsReader,
+        TaskProgressService $taskProgressService,
+        FocusStreakService $focusStreakService,
+    ): Response {
+        $user = $request->user();
+        abort_unless($user instanceof User, 403);
+
+        $pet = $user->pets()->withTrashed()->findOrFail($pet);
         Gate::authorize('view', $pet);
+
+        $today = CarbonImmutable::now((string) config('app.timezone', 'America/Sao_Paulo'));
+        $progress = $taskProgressService->forUser($user, [
+            'from' => $today->startOfMonth()->toDateString(),
+            'to' => $today->endOfMonth()->toDateString(),
+            'pet_id' => (int) $pet->getKey(),
+        ]);
+        $milestones = $pet->milestones()
+            ->orderByDesc('occurred_at')
+            ->orderByDesc('id')
+            ->limit(6)
+            ->get(['id', 'title', 'occurred_at'])
+            ->map(static fn (PetMilestone $milestone): array => [
+                'id' => $milestone->getKey(),
+                'title' => $milestone->title,
+                'occurred_at' => $milestone->occurred_at->toDateString(),
+            ])
+            ->all();
 
         return Inertia::render('Pets/Show', [
             'pet' => $this->petData($pet),
+            'needs' => $petNeedsReader->currentValuesFor($pet),
+            'progress' => $progress['metrics'],
+            'milestones' => $milestones,
+            'streak' => $focusStreakService->forUser($user),
         ]);
     }
 

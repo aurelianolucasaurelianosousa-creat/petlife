@@ -40,6 +40,38 @@ function mountPage(pet = { id: 1, name: 'Luna', archived: false }) {
     });
 }
 
+function petShowProps(overrides = {}) {
+    return {
+        pet: {
+            id: 12,
+            name: 'Luna',
+            species_label: 'Gato',
+            birth_date: null,
+            sex_label: null,
+            weight: null,
+            notes: null,
+            photo_url: null,
+            ...overrides.pet,
+        },
+        needs: {
+            hunger: 80,
+            thirst: 70,
+            happiness: 75,
+            ...overrides.needs,
+        },
+        progress: {
+            completed: 0,
+            pending: 0,
+            overdue: 0,
+            canceled: 0,
+            completion_rate: null,
+            ...overrides.progress,
+        },
+        milestones: overrides.milestones ?? [],
+        streak: overrides.streak ?? 0,
+    };
+}
+
 function buttonWithText(wrapper, text) {
     return wrapper.findAll('button').find((button) => button.text() === text);
 }
@@ -61,9 +93,7 @@ beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
         const path = new URL(url, window.location.origin).pathname;
 
-        return Promise.resolve(path.endsWith('/weight-records')
-            ? responseForCollection(path)
-            : responseForCollection(path));
+        return Promise.resolve(responseForCollection(path));
     }));
     document.cookie = 'XSRF-TOKEN=csrf-token; path=/';
 });
@@ -74,15 +104,9 @@ afterEach(() => {
 });
 
 describe('Pet Development page', () => {
-    it('loads independent histories and weight data and renders the shared chart', async () => {
+    it('loads the milestone and development histories', async () => {
         vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
             const path = new URL(url, window.location.origin).pathname;
-
-            if (path.endsWith('/weight-records')) {
-                return Promise.resolve(responseForCollection(path, [
-                    { id: 8, weight: '8.25', measured_at: '2020-03-10' },
-                ]));
-            }
 
             if (path.endsWith('/milestones')) {
                 return Promise.resolve(responseForCollection(path, [], null, { total: 27 }));
@@ -94,13 +118,11 @@ describe('Pet Development page', () => {
 
         await flushPromises();
 
-        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(fetch).toHaveBeenCalledTimes(2);
         expect(fetch.mock.calls.map(([url]) => new URL(url, window.location.origin).pathname)).toEqual(expect.arrayContaining([
             '/api/pets/1/milestones',
             '/api/pets/1/development-records',
-            '/api/pets/1/weight-records',
         ]));
-        expect(wrapper.get('[aria-label="Gráfico de evolução do peso de Luna"]').findAll('circle')).toHaveLength(1);
         expect(wrapper.text()).toContain('Nenhum marco registrado');
         expect(wrapper.text()).toContain('Marcos (27)');
 
@@ -192,42 +214,6 @@ describe('Pet Development page', () => {
         wrapper.unmount();
     });
 
-    it('hides the empty weight chart after a failed request and retries successfully', async () => {
-        let weightAttempts = 0;
-        vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
-            const path = new URL(url, window.location.origin).pathname;
-
-            if (path.endsWith('/weight-records')) {
-                weightAttempts += 1;
-
-                if (weightAttempts === 1) {
-                    return Promise.resolve(jsonResponse({ message: 'Unavailable' }, 500));
-                }
-
-                return Promise.resolve(responseForCollection(path, [
-                    { id: 8, weight: '8.25', measured_at: '2020-03-10' },
-                ]));
-            }
-
-            return Promise.resolve(responseForCollection(path));
-        }));
-
-        const wrapper = mountPage();
-        await flushPromises();
-
-        expect(wrapper.text()).toContain('O servidor respondeu com erro (HTTP 500).');
-        expect(wrapper.text()).not.toContain('Ainda não há medições de peso para exibir.');
-
-        await buttonWithText(wrapper, 'Tentar novamente').trigger('click');
-        await flushPromises();
-
-        expect(weightAttempts).toBe(2);
-        expect(wrapper.find('[role="alert"]').exists()).toBe(false);
-        expect(wrapper.get('[aria-label="Gráfico de evolução do peso de Luna"]').findAll('circle')).toHaveLength(1);
-
-        wrapper.unmount();
-    });
-
     it('creates, edits, and deletes milestones and development records through their APIs', async () => {
         const records = {
             milestones: [],
@@ -241,10 +227,6 @@ describe('Pet Development page', () => {
             const resource = ['PUT', 'DELETE'].includes(method)
                 ? pathSegments.at(-2)
                 : pathSegments.at(-1);
-
-            if (resource === 'weight-records') {
-                return Promise.resolve(responseForCollection(resource));
-            }
 
             if (method === 'POST') {
                 const record = {
@@ -508,54 +490,6 @@ describe('Pet Development page', () => {
         wrapper.unmount();
     });
 
-    it('retries a failed weight page with its cursor and preserves earlier measurements', async () => {
-        const firstPage = Array.from({ length: 15 }, (_, index) => ({
-            id: index + 1,
-            weight: `${8 + index / 10}`,
-            measured_at: `2020-03-${String(25 - index).padStart(2, '0')}`,
-        }));
-        const nextUrl = 'http://localhost/api/pets/1/weight-records?page=2';
-        let pageTwoAttempts = 0;
-        vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
-            const pathname = new URL(url, window.location.origin).pathname;
-
-            if (String(url).includes('page=2')) {
-                pageTwoAttempts += 1;
-
-                return Promise.resolve(pageTwoAttempts === 1
-                    ? jsonResponse({ message: 'Unavailable' }, 500)
-                    : responseForCollection(pathname, [{
-                        id: 16,
-                        weight: '9.5',
-                        measured_at: '2020-03-09',
-                    }]));
-            }
-
-            if (pathname.endsWith('/weight-records')) {
-                return Promise.resolve(responseForCollection(pathname, firstPage, nextUrl));
-            }
-
-            return Promise.resolve(responseForCollection(pathname));
-        }));
-
-        const wrapper = mountPage();
-        await flushPromises();
-        expect(wrapper.get('[aria-label="Gráfico de evolução do peso de Luna"]').findAll('circle')).toHaveLength(15);
-
-        await buttonWithText(wrapper, 'Carregar mais medições de peso').trigger('click');
-        await flushPromises();
-        expect(wrapper.get('[aria-label="Gráfico de evolução do peso de Luna"]').findAll('circle')).toHaveLength(15);
-
-        await buttonWithText(wrapper, 'Tentar novamente').trigger('click');
-        await flushPromises();
-
-        expect(pageTwoAttempts).toBe(2);
-        expect(fetch.mock.calls.filter(([url]) => String(url).includes('page=2'))).toHaveLength(2);
-        expect(wrapper.get('[aria-label="Gráfico de evolução do peso de Luna"]').findAll('circle')).toHaveLength(16);
-
-        wrapper.unmount();
-    });
-
     it('does not send a delete request when deletion is cancelled', async () => {
         const milestone = {
             id: 1,
@@ -595,7 +529,7 @@ describe('Pet Development page', () => {
         expect(wrapper.findAll('button').some((button) => button.text().includes('Adicionar'))).toBe(false);
         expect(wrapper.findAll('button').some((button) => button.text() === 'Editar')).toBe(false);
         expect(wrapper.findAll('button').some((button) => button.text() === 'Excluir')).toBe(false);
-        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(fetch).toHaveBeenCalledTimes(2);
 
         wrapper.unmount();
     });
@@ -649,18 +583,7 @@ describe('PetDevelopmentForm', () => {
 describe('Pet Show page', () => {
     it('links to the pet development page', () => {
         const wrapper = mount(PetShowPage, {
-            props: {
-                pet: {
-                    id: 12,
-                    name: 'Luna',
-                    species_label: 'Gato',
-                    birth_date: null,
-                    sex_label: null,
-                    weight: null,
-                    notes: null,
-                    photo_url: null,
-                },
-            },
+            props: petShowProps(),
             global: {
                 stubs: {
                     PetLayout: { template: '<main><slot /></main>' },
@@ -668,24 +591,12 @@ describe('Pet Show page', () => {
             },
         });
 
-        expect(wrapper.find('a[href="/pets/12/development"]').text()).toBe('Desenvolvimento');
+        expect(wrapper.find('a[href="/pets/12/development"]').text()).toContain('Desenvolvimento');
     });
 
     it('keeps archived pet details readable without showing write actions', () => {
         const wrapper = mount(PetShowPage, {
-            props: {
-                pet: {
-                    id: 12,
-                    name: 'Luna',
-                    species_label: 'Gato',
-                    birth_date: null,
-                    sex_label: null,
-                    weight: null,
-                    notes: null,
-                    photo_url: null,
-                    deleted_at: '2026-12-01T10:00:00.000000Z',
-                },
-            },
+            props: petShowProps({ pet: { deleted_at: '2026-12-01T10:00:00.000000Z' } }),
             global: {
                 stubs: {
                     PetLayout: { template: '<main><slot /></main>' },
@@ -694,9 +605,89 @@ describe('Pet Show page', () => {
         });
 
         expect(wrapper.text()).toContain('somente para consulta');
-        expect(wrapper.find('a[href="/pets/12/health-records"]').exists()).toBe(true);
         expect(wrapper.find('a[href="/pets/12/development"]').exists()).toBe(true);
         expect(wrapper.find('a[href="/pets/12/edit"]').exists()).toBe(false);
         expect(wrapper.findAll('button').some((button) => button.text().includes('Arquivar'))).toBe(false);
+    });
+
+    it('shows real need, task, milestone and Focus streak data without inventing progression states', () => {
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps({
+                pet: { photo_url: '/pets/12/photo' },
+                streak: 3,
+                progress: {
+                    completed: 2,
+                    pending: 1,
+                    completion_rate: 2 / 3,
+                },
+                milestones: [
+                    { id: 5, title: 'Primeiro passeio', occurred_at: '2026-12-09' },
+                ],
+            }),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        expect(wrapper.find('img').attributes('class')).toContain('object-cover');
+        expect(wrapper.find('img').attributes('class')).toContain('object-center');
+        expect(wrapper.find('img').element.parentElement.className).toContain('aspect-[4/3]');
+        expect(wrapper.text()).toContain('Luna');
+        expect(wrapper.text()).toContain('75%');
+        expect(wrapper.text()).toContain('🔥 Sequência');
+        expect(wrapper.text()).toContain('3 dias');
+        expect(wrapper.text()).toContain('Primeiro passeio');
+        expect(wrapper.text()).toContain('Marco registrado');
+        expect(wrapper.text()).toContain('ainda não há um catálogo de conquistas');
+        expect(wrapper.find('a[href="/pets/12/development"]').exists()).toBe(true);
+        expect(wrapper.find('a[href="/tasks"]').exists()).toBe(true);
+        expect(wrapper.find('a[href="/task-progress"]').exists()).toBe(true);
+    });
+
+    it('updates the pet expression with happiness while applying separate enter and exit thresholds', async () => {
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps({ needs: { happiness: 75 } }),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        const mood = () => wrapper.get('[role="img"][aria-label^="Humor:"]');
+
+        expect(mood().attributes('aria-label')).toBe('Humor: Feliz');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 60 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Feliz');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 55 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Neutro');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 30 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Triste');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 40 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Triste');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 45 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Neutro');
+
+        await wrapper.setProps({
+            needs: { ...wrapper.props('needs'), happiness: 70 },
+        });
+        expect(mood().attributes('aria-label')).toBe('Humor: Feliz');
     });
 });

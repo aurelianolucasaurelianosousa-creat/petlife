@@ -33,7 +33,7 @@ class TaskProgressPageController extends Controller
                 ->values(),
             'filters' => [
                 'from' => $today->startOfMonth()->toDateString(),
-                'to' => $today->toDateString(),
+                'to' => $today->endOfMonth()->toDateString(),
                 'pet_id' => '',
             ],
             'timezone' => $timezone,

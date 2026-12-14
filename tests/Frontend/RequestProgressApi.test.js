@@ -87,16 +87,6 @@ describe('requestProgressApi response contracts', () => {
 
     it.each([
         [
-            'Health collection',
-            '/api/pets/1/weight-records',
-            'GET',
-            {
-                data: [{ id: 1, weight: '8.25', measured_at: '2026-12-10' }],
-                links: { next: null },
-                meta: { total: 1 },
-            },
-        ],
-        [
             'Development collection',
             '/api/pets/1/development-records',
             'GET',
@@ -120,9 +110,9 @@ describe('requestProgressApi response contracts', () => {
         ],
         [
             'updated resource',
-            '/api/pets/1/weight-records/1',
+            '/api/pets/1/development-records/1',
             'PUT',
-            { data: { id: 1, weight: '8.50', measured_at: '2026-12-10' } },
+            { data: { id: 1, description: 'Acompanhamento atualizado.', observed_at: '2026-12-10' } },
         ],
     ])('accepts the valid %s envelope', async (_label, url, method, payload) => {
         fetch.mockResolvedValue(jsonResponse(payload, method === 'POST' ? 201 : 200));

@@ -1,6 +1,9 @@
 <?php
 
 use App\Models\User;
+use App\Modules\Focus\Enums\FocusSessionStatus;
+use App\Modules\Tasks\Enums\TaskStatus;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -17,6 +20,25 @@ function validPetData(array $overrides = []): array
         'notes' => 'Gosta de brincar.',
     ], $overrides);
 }
+
+function recordCompletedFocusSession(User $user, string $startedAt, string $completedAt): void
+{
+    $user->focusSessions()->create([
+        'category' => 'study',
+        'status' => FocusSessionStatus::Completed,
+        'duration_minutes' => 15,
+        'started_at' => $startedAt,
+        'completed_at' => $completedAt,
+    ]);
+}
+
+beforeEach(function (): void {
+    config(['app.timezone' => 'America/Sao_Paulo']);
+});
+
+afterEach(function (): void {
+    CarbonImmutable::setTestNow();
+});
 
 it('requires authentication for Pet pages and actions', function () {
     $this->get(route('pets.index'))->assertRedirect(route('login'));
@@ -58,6 +80,113 @@ it('creates and displays a pet owned by the authenticated user', function () {
             ->where('archived', false));
 });
 
+it('renders the pet game dashboard from current needs, task metrics, and recorded milestones', function () {
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(validPetData());
+    $user->tasks()->create([
+        'pet_id' => $pet->id,
+        'title' => 'Passeio',
+        'scheduled_date' => '2026-12-11',
+        'status' => TaskStatus::Pending,
+    ]);
+    $pet->milestones()->create([
+        'title' => 'Primeiro passeio',
+        'occurred_at' => '2026-12-09',
+    ]);
+
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-10 12:00:00', 'America/Sao_Paulo'));
+    $response = $this->actingAs($user)->get(route('pets.show', $pet));
+    CarbonImmutable::setTestNow();
+
+    $response->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('needs.hunger', 100)
+            ->where('needs.thirst', 100)
+            ->where('needs.happiness', 100)
+            ->where('streak', 0)
+            ->where('progress.pending', 1)
+            ->where('milestones.0.title', 'Primeiro passeio')
+            ->where('milestones.0.occurred_at', '2026-12-09'));
+});
+
+it('counts distinct consecutive local completion dates including sessions completed after midnight', function () {
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-13 18:00:00', 'America/Sao_Paulo'));
+
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(validPetData());
+
+    recordCompletedFocusSession($user, '2026-12-12 23:50:00', '2026-12-13 00:05:00');
+    recordCompletedFocusSession($user, '2026-12-13 16:00:00', '2026-12-13 16:25:00');
+    recordCompletedFocusSession($user, '2026-12-11 08:00:00', '2026-12-12 08:25:00');
+    recordCompletedFocusSession($user, '2026-12-10 08:00:00', '2026-12-11 08:25:00');
+
+    $this->actingAs($user)
+        ->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 3));
+
+});
+
+it('preserves a streak through yesterday and resets it after a missed day', function () {
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-13 12:00:00', 'America/Sao_Paulo'));
+
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(validPetData());
+    recordCompletedFocusSession($user, '2026-12-11 08:00:00', '2026-12-11 08:25:00');
+    recordCompletedFocusSession($user, '2026-12-12 08:00:00', '2026-12-12 08:25:00');
+
+    $this->actingAs($user)
+        ->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 2));
+
+    $user->focusSessions()->where('status', FocusSessionStatus::Completed->value)->delete();
+    recordCompletedFocusSession($user, '2026-12-10 08:00:00', '2026-12-10 08:25:00');
+
+    $this->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 0));
+
+});
+
+it('keeps the previous streak across local midnight and expires it the following day', function () {
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-13 23:59:00', 'America/Sao_Paulo'));
+
+    $user = User::factory()->create();
+    $pet = $user->pets()->create(validPetData());
+    recordCompletedFocusSession($user, '2026-12-12 23:45:00', '2026-12-13 00:05:00');
+    recordCompletedFocusSession($user, '2026-12-11 08:00:00', '2026-12-12 08:25:00');
+
+    $this->actingAs($user)
+        ->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 2));
+
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-14 00:01:00', 'America/Sao_Paulo'));
+    $this->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 2));
+
+    CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-15 00:01:00', 'America/Sao_Paulo'));
+    $this->get(route('pets.show', $pet))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Pets/Show')
+            ->where('streak', 0));
+
+});
+
 it('validates required fields and rejects unsupported species and future birth dates', function () {
     $this->actingAs(User::factory()->create());
 
@@ -79,8 +208,7 @@ it('updates a pet and archives and restores it without deleting its record', fun
     ]))->assertRedirect(route('pets.show', $pet));
 
     expect($pet->fresh()->name)->toBe('Mimi Luna')
-        ->and($pet->fresh()->weight)->toBe('4.50')
-        ->and($pet->weightRecords()->count())->toBe(0);
+        ->and($pet->fresh()->weight)->toBe('4.50');
 
     $this->delete(route('pets.destroy', $pet))->assertRedirect(route('pets.index'));
     expect($pet->fresh()->trashed())->toBeTrue();

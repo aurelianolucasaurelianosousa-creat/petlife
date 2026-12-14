@@ -1,13 +1,8 @@
 <?php
 
+use App\Modules\Focus\Http\Controllers\FocusSessionController;
 use App\Modules\Identity\Http\Controllers\ProfileController;
 use App\Modules\Pets\Http\Controllers\PetController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\HealthRecordsPageController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\PetHealthObservationController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\PetMedicationRecordController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\PetVaccinationRecordController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\PetVeterinaryVisitController;
-use App\Modules\Progress\HealthRecords\Http\Controllers\PetWeightRecordController;
 use App\Modules\Progress\PetDevelopment\Http\Controllers\PetDevelopmentPageController;
 use App\Modules\Progress\PetDevelopment\Http\Controllers\PetDevelopmentRecordController;
 use App\Modules\Progress\PetDevelopment\Http\Controllers\PetMilestoneController;
@@ -34,7 +29,6 @@ Route::middleware('auth')->group(function () {
     Route::post('/pets', [PetController::class, 'store'])->name('pets.store');
     Route::get('/pets/{pet}/photo', [PetController::class, 'photo'])->name('pets.photo');
     Route::patch('/pets/{pet}/restore', [PetController::class, 'restore'])->name('pets.restore');
-    Route::get('/pets/{pet}/health-records', [HealthRecordsPageController::class, 'show'])->name('pets.health-records.index');
     Route::get('/pets/{pet}/development', [PetDevelopmentPageController::class, 'show'])->name('pets.development.index');
     Route::get('/pets/{pet}/edit', [PetController::class, 'edit'])->name('pets.edit');
     Route::put('/pets/{pet}', [PetController::class, 'update'])->name('pets.update');
@@ -55,36 +49,6 @@ Route::middleware('auth')->group(function () {
     Route::get('/api/task-progress', TaskProgressController::class)->name('api.task-progress.index');
 
     Route::prefix('api/pets/{pet}')->name('api.pets.')->group(function () {
-        Route::get('/weight-records', [PetWeightRecordController::class, 'index'])->name('weight-records.index');
-        Route::post('/weight-records', [PetWeightRecordController::class, 'store'])->name('weight-records.store');
-        Route::get('/weight-records/{record}', [PetWeightRecordController::class, 'show'])->name('weight-records.show');
-        Route::put('/weight-records/{record}', [PetWeightRecordController::class, 'update'])->name('weight-records.update');
-        Route::delete('/weight-records/{record}', [PetWeightRecordController::class, 'destroy'])->name('weight-records.destroy');
-
-        Route::get('/vaccination-records', [PetVaccinationRecordController::class, 'index'])->name('vaccination-records.index');
-        Route::post('/vaccination-records', [PetVaccinationRecordController::class, 'store'])->name('vaccination-records.store');
-        Route::get('/vaccination-records/{record}', [PetVaccinationRecordController::class, 'show'])->name('vaccination-records.show');
-        Route::put('/vaccination-records/{record}', [PetVaccinationRecordController::class, 'update'])->name('vaccination-records.update');
-        Route::delete('/vaccination-records/{record}', [PetVaccinationRecordController::class, 'destroy'])->name('vaccination-records.destroy');
-
-        Route::get('/veterinary-visits', [PetVeterinaryVisitController::class, 'index'])->name('veterinary-visits.index');
-        Route::post('/veterinary-visits', [PetVeterinaryVisitController::class, 'store'])->name('veterinary-visits.store');
-        Route::get('/veterinary-visits/{record}', [PetVeterinaryVisitController::class, 'show'])->name('veterinary-visits.show');
-        Route::put('/veterinary-visits/{record}', [PetVeterinaryVisitController::class, 'update'])->name('veterinary-visits.update');
-        Route::delete('/veterinary-visits/{record}', [PetVeterinaryVisitController::class, 'destroy'])->name('veterinary-visits.destroy');
-
-        Route::get('/medication-records', [PetMedicationRecordController::class, 'index'])->name('medication-records.index');
-        Route::post('/medication-records', [PetMedicationRecordController::class, 'store'])->name('medication-records.store');
-        Route::get('/medication-records/{record}', [PetMedicationRecordController::class, 'show'])->name('medication-records.show');
-        Route::put('/medication-records/{record}', [PetMedicationRecordController::class, 'update'])->name('medication-records.update');
-        Route::delete('/medication-records/{record}', [PetMedicationRecordController::class, 'destroy'])->name('medication-records.destroy');
-
-        Route::get('/health-observations', [PetHealthObservationController::class, 'index'])->name('health-observations.index');
-        Route::post('/health-observations', [PetHealthObservationController::class, 'store'])->name('health-observations.store');
-        Route::get('/health-observations/{record}', [PetHealthObservationController::class, 'show'])->name('health-observations.show');
-        Route::put('/health-observations/{record}', [PetHealthObservationController::class, 'update'])->name('health-observations.update');
-        Route::delete('/health-observations/{record}', [PetHealthObservationController::class, 'destroy'])->name('health-observations.destroy');
-
         Route::get('/milestones', [PetMilestoneController::class, 'index'])->name('milestones.index');
         Route::post('/milestones', [PetMilestoneController::class, 'store'])->name('milestones.store');
         Route::get('/milestones/{record}', [PetMilestoneController::class, 'show'])->name('milestones.show');
@@ -96,5 +60,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/development-records/{record}', [PetDevelopmentRecordController::class, 'show'])->name('development-records.show');
         Route::put('/development-records/{record}', [PetDevelopmentRecordController::class, 'update'])->name('development-records.update');
         Route::delete('/development-records/{record}', [PetDevelopmentRecordController::class, 'destroy'])->name('development-records.destroy');
+    });
+
+    Route::prefix('api/focus-sessions')->name('api.focus-sessions.')->group(function () {
+        Route::get('/', [FocusSessionController::class, 'index'])->name('index');
+        Route::post('/', [FocusSessionController::class, 'store'])->name('store');
+        Route::get('/{focusSession}', [FocusSessionController::class, 'show'])->name('show');
+        Route::patch('/{focusSession}/complete', [FocusSessionController::class, 'complete'])->name('complete');
+        Route::patch('/{focusSession}/cancel', [FocusSessionController::class, 'cancel'])->name('cancel');
     });
 });

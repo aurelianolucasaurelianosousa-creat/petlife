@@ -3,10 +3,8 @@
 namespace App\Modules\Pets\Actions;
 
 use App\Models\Pet;
-use App\Modules\Pets\Events\PetProfileWeightChanged;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -35,10 +33,7 @@ class UpdatePet
 
         try {
             $pet = DB::transaction(function () use ($pet, $data, $newPhotoPath, $removePhoto): Pet {
-                $previousWeight = $pet->weight;
                 $pet->fill($data);
-                $weightChanged = array_key_exists('weight', $data) && $pet->weight !== $previousWeight;
-                $updatedWeight = $pet->weight === null ? null : (string) $pet->weight;
 
                 if ($newPhotoPath !== null) {
                     $pet->photo_path = $newPhotoPath;
@@ -47,13 +42,6 @@ class UpdatePet
                 }
 
                 $pet->save();
-
-                if ($weightChanged) {
-                    Event::dispatch(new PetProfileWeightChanged(
-                        (int) $pet->getKey(),
-                        $updatedWeight,
-                    ));
-                }
 
                 return $pet;
             });

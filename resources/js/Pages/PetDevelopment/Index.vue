@@ -3,7 +3,6 @@ import { Link } from '@inertiajs/vue3';
 import { computed, onMounted, reactive, ref } from 'vue';
 import PetLayout from '../../Layouts/PetLayout.vue';
 import PetDevelopmentForm from '../../Modules/Progress/PetDevelopmentForm.vue';
-import WeightHistoryChart from '../../Modules/Progress/WeightHistoryChart.vue';
 import {
     ProgressApiError,
     ProgressApiResponseError,
@@ -29,7 +28,6 @@ const recordStates = reactive(Object.fromEntries(
         retryRequest: null,
     }]),
 ));
-const weightState = reactive({ data: [], next: null, loading: false, error: null, retryRequest: null });
 const activeCategory = ref('milestone');
 const editor = reactive({ open: false, category: 'milestone', record: null });
 const formErrors = ref({});
@@ -89,23 +87,6 @@ async function loadCategory(categoryKey, { url = null, append = false } = {}) {
         state.error = errorMessage(error);
     } finally {
         state.loading = false;
-    }
-}
-
-async function loadWeight({ url = null, append = false } = {}) {
-    weightState.loading = true;
-    weightState.error = null;
-    weightState.retryRequest = { url, append };
-
-    try {
-        const response = await requestProgressApi(url ?? `/api/pets/${props.pet.id}/weight-records`);
-        weightState.data = append ? [...weightState.data, ...response.data] : response.data;
-        weightState.next = response.links?.next ?? null;
-        weightState.retryRequest = null;
-    } catch (error) {
-        weightState.error = errorMessage(error);
-    } finally {
-        weightState.loading = false;
     }
 }
 
@@ -222,27 +203,14 @@ function retryCategory(categoryKey) {
     }
 }
 
-function retryWeight() {
-    if (weightState.retryRequest && !weightState.loading) {
-        loadWeight(weightState.retryRequest);
-    }
-}
-
 function loadMore() {
     if (currentState.value.next && !currentState.value.loading) {
         loadCategory(activeCategory.value, { url: currentState.value.next, append: true });
     }
 }
 
-function loadMoreWeight() {
-    if (weightState.next && !weightState.loading) {
-        loadWeight({ url: weightState.next, append: true });
-    }
-}
-
 function loadAll() {
     categories.forEach(({ key }) => loadCategory(key));
-    loadWeight();
 }
 
 onMounted(loadAll);
@@ -305,34 +273,6 @@ onMounted(loadAll);
                     <span class="ml-1 opacity-75">({{ recordStates[category.key].total ?? recordStates[category.key].data.length }})</span>
                 </button>
             </nav>
-
-            <section class="mt-5">
-                <div v-if="weightState.loading && !weightState.data.length" role="status" class="rounded-2xl bg-stone-50 px-5 py-8 text-center text-stone-600">
-                    Carregando histórico de peso...
-                </div>
-                <WeightHistoryChart
-                    v-else-if="!weightState.error || weightState.data.length"
-                    :pet-name="pet.name"
-                    :measurements="weightState.data"
-                />
-
-                <div v-if="weightState.error" role="alert" class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
-                    <span>{{ weightState.error }}</span>
-                    <button type="button" class="font-semibold underline" :disabled="weightState.loading" @click="retryWeight">
-                        Tentar novamente
-                    </button>
-                </div>
-                <div v-if="weightState.next" class="mt-3 text-center">
-                    <button
-                        type="button"
-                        :disabled="weightState.loading"
-                        class="rounded-xl border border-stone-300 px-5 py-2.5 text-sm font-semibold text-stone-700 hover:bg-stone-50 disabled:cursor-not-allowed disabled:opacity-60"
-                        @click="loadMoreWeight"
-                    >
-                        {{ weightState.loading ? 'Carregando...' : 'Carregar mais medições de peso' }}
-                    </button>
-                </div>
-            </section>
 
             <p v-if="actionError && !editor.open" role="alert" class="mt-5 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
                 {{ actionError }}
