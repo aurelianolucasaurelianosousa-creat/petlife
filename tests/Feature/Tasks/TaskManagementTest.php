@@ -430,7 +430,11 @@ it('enforces task and series ownership relationships in the database', function 
     $seriesTask = createRecurringTaskFor($owner, $pet, 'weekly', now()->toDateString());
 
     expect($oneTimeTask->task_series_id)->toBeNull()
+        ->and($oneTimeTask->getAttribute('task_series_user_id'))->toBeNull()
+        ->and($oneTimeTask->getAttribute('task_series_pet_id'))->toBeNull()
         ->and($oneTimeTask->pet->is($pet))->toBeTrue()
+        ->and($seriesTask->getAttribute('task_series_user_id'))->toBe($owner->id)
+        ->and($seriesTask->getAttribute('task_series_pet_id'))->toBe($pet->id)
         ->and($seriesTask->series->pet->is($pet))->toBeTrue()
         ->and($seriesTask->series->user->is($owner))->toBeTrue();
 
@@ -481,10 +485,48 @@ it('enforces task and series ownership relationships in the database', function 
     DB::table('task_series')->where('id', $seriesTask->task_series_id)->delete();
 
     expect($seriesTask->fresh()->task_series_id)->toBeNull()
+        ->and($seriesTask->fresh()->getAttribute('task_series_user_id'))->toBeNull()
+        ->and($seriesTask->fresh()->getAttribute('task_series_pet_id'))->toBeNull()
         ->and($seriesTask->fresh()->status)->toBe(TaskStatus::Pending);
 });
 
-it('serializes task creation against concurrent series ownership changes on MySQL', function () {
+it('prevents changing ownership of a referenced series while allowing the series to end', function () {
+    $owner = User::factory()->create();
+    $pet = $owner->pets()->create(['name' => 'Rex', 'species' => 'dog']);
+    $anotherPet = $owner->pets()->create(['name' => 'Tico', 'species' => 'dog']);
+    $anotherOwner = User::factory()->create();
+    $task = createRecurringTaskFor($owner, $pet, 'weekly', now()->toDateString());
+    $series = $task->series;
+
+    expect(fn () => DB::table('task_series')
+        ->where('id', $series->id)
+        ->update(['pet_id' => $anotherPet->id]))
+        ->toThrow(QueryException::class);
+
+    expect(fn () => DB::table('task_series')
+        ->where('id', $series->id)
+        ->update(['user_id' => $anotherOwner->id]))
+        ->toThrow(QueryException::class);
+
+    $series->refresh();
+    expect($series->user_id)->toBe($owner->id)
+        ->and($series->pet_id)->toBe($pet->id)
+        ->and($series->ended_at)->toBeNull();
+
+    DB::table('task_series')
+        ->where('id', $series->id)
+        ->update(['ended_at' => now()]);
+
+    $series->refresh();
+    $task->refresh();
+
+    expect($series->ended_at)->not->toBeNull()
+        ->and($task->task_series_id)->toBe($series->id)
+        ->and($task->user_id)->toBe($series->user_id)
+        ->and($task->pet_id)->toBe($series->pet_id);
+});
+
+it('serializes task creation against concurrent series row locks on MySQL', function () {
     $connection = DB::connection();
     if ($connection->getDriverName() !== 'mysql') {
         test()->markTestSkipped(
@@ -529,7 +571,6 @@ it('serializes task creation against concurrent series ownership changes on MySQ
 
     $userId = null;
     $firstPetId = null;
-    $secondPetId = null;
     $seriesId = null;
     $sockets = null;
     $childPid = null;
@@ -633,13 +674,6 @@ it('serializes task creation against concurrent series ownership changes on MySQ
             'created_at' => $timestamp,
             'updated_at' => $timestamp,
         ]);
-        $secondPetId = $setup->table('pets')->insertGetId([
-            'user_id' => $userId,
-            'name' => 'Second pet',
-            'species' => 'dog',
-            'created_at' => $timestamp,
-            'updated_at' => $timestamp,
-        ]);
         $seriesId = $setup->table('task_series')->insertGetId([
             'user_id' => $userId,
             'pet_id' => $firstPetId,
@@ -680,6 +714,8 @@ it('serializes task creation against concurrent series ownership changes on MySQ
                     $childConnection->table('tasks')->insert([
                         'user_id' => $userId,
                         'pet_id' => $firstPetId,
+                        'task_series_user_id' => $userId,
+                        'task_series_pet_id' => $firstPetId,
                         'task_series_id' => $seriesId,
                         'occurrence_number' => 1,
                         'title' => 'Concurrent task',
@@ -743,16 +779,19 @@ it('serializes task creation against concurrent series ownership changes on MySQ
         $parentConnectionId = (int) $writer->selectOne('SELECT CONNECTION_ID() AS id')->id;
         $writer->beginTransaction();
         $transactionOpen = true;
-        $writer->table('task_series')->where('id', $seriesId)->update([
-            'pet_id' => $secondPetId,
-            'updated_at' => now(),
-        ]);
+        $lockedSeries = $writer->table('task_series')
+            ->where('id', $seriesId)
+            ->lockForUpdate()
+            ->first();
+        if ($lockedSeries === null) {
+            throw new RuntimeException('Unable to lock the task series for the concurrency test.');
+        }
 
         $writeSocketLine($parentSocket, 'GO', 'GO signal');
         $firstAttemptMessage = $readSocketLine($parentSocket, 'first attempt result');
         if ($firstAttemptMessage !== 'ATTEMPT:LOCK_TIMEOUT:1205') {
             throw new RuntimeException(
-                "Expected the child insert to wait for the ownership lock and return error 1205; got [{$firstAttemptMessage}].",
+                "Expected the child insert to wait for the series row lock and return error 1205; got [{$firstAttemptMessage}].",
             );
         }
         $lockWaitObserved = true;
@@ -800,10 +839,10 @@ it('serializes task creation against concurrent series ownership changes on MySQ
 
         expect($parentConnectionId)->not->toBe($childConnectionId)
             ->and($lockWaitObserved)->toBeTrue()
-            ->and($childResult)->toBe('REJECTED:45000')
-            ->and($seriesPetId)->toBe((int) $secondPetId)
+            ->and($childResult)->toBe('INSERTED_ON_RETRY')
+            ->and($seriesPetId)->toBe((int) $firstPetId)
             ->and($incompatibleTaskExists)->toBeFalse()
-            ->and($concurrentTaskExists)->toBeFalse();
+            ->and($concurrentTaskExists)->toBeTrue();
     } finally {
         $cleanupError = null;
 

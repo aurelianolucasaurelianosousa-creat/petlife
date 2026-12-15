@@ -5,6 +5,8 @@ import PetDevelopmentPage from '../../resources/js/Pages/PetDevelopment/Index.vu
 import PetDevelopmentForm from '../../resources/js/Modules/Progress/PetDevelopmentForm.vue';
 import PetShowPage from '../../resources/js/Pages/Pets/Show.vue';
 
+const inertiaFormPost = vi.hoisted(() => vi.fn());
+
 vi.mock('@inertiajs/vue3', () => ({
     Link: {
         props: ['href'],
@@ -13,6 +15,7 @@ vi.mock('@inertiajs/vue3', () => ({
     useForm: () => ({
         processing: false,
         delete: vi.fn(),
+        post: inertiaFormPost,
     }),
 }));
 
@@ -59,6 +62,11 @@ function petShowProps(overrides = {}) {
             happiness: 75,
             ...overrides.needs,
         },
+        inventory: {
+            food_count: 0,
+            water_count: 0,
+            ...overrides.inventory,
+        },
         progress: {
             completed: 0,
             pending: 0,
@@ -90,6 +98,7 @@ function responseForCollection(path, data = [], next = null, meta = null) {
 }
 
 beforeEach(() => {
+    inertiaFormPost.mockClear();
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
         const path = new URL(url, window.location.origin).pathname;
 
@@ -608,6 +617,50 @@ describe('Pet Show page', () => {
         expect(wrapper.find('a[href="/pets/12/development"]').exists()).toBe(true);
         expect(wrapper.find('a[href="/pets/12/edit"]').exists()).toBe(false);
         expect(wrapper.findAll('button').some((button) => button.text().includes('Arquivar'))).toBe(false);
+        expect(wrapper.findAll('button').some((button) => button.text().includes('Alimentar'))).toBe(false);
+        expect(wrapper.findAll('button').some((button) => button.text().includes('Dar água'))).toBe(false);
+    });
+
+    it('offers inventory consumption actions for active pets', async () => {
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps({ inventory: { food_count: 1, water_count: 2 } }),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        const feedButton = wrapper.findAll('button').find((button) => button.text().includes('Alimentar'));
+        const waterButton = wrapper.findAll('button').find((button) => button.text().includes('Dar água'));
+
+        expect(feedButton).toBeDefined();
+        expect(waterButton).toBeDefined();
+        expect(feedButton.text()).toContain('1/3');
+        expect(waterButton.text()).toContain('2/3');
+
+        await feedButton.trigger('click');
+        await waterButton.trigger('click');
+
+        expect(inertiaFormPost).toHaveBeenNthCalledWith(1, '/pets/12/feed');
+        expect(inertiaFormPost).toHaveBeenNthCalledWith(2, '/pets/12/water');
+    });
+
+    it('disables consumption buttons when the corresponding inventory is empty', () => {
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps(),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        const feedButton = wrapper.findAll('button').find((button) => button.text().includes('Alimentar'));
+        const waterButton = wrapper.findAll('button').find((button) => button.text().includes('Dar água'));
+
+        expect(feedButton.element.disabled).toBe(true);
+        expect(waterButton.element.disabled).toBe(true);
     });
 
     it('shows real need, task, milestone and Focus streak data without inventing progression states', () => {

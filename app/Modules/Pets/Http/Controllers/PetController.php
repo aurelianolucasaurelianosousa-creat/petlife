@@ -14,6 +14,7 @@ use App\Modules\Pets\Enums\PetSex;
 use App\Modules\Pets\Enums\PetSpecies;
 use App\Modules\Pets\Http\Requests\StorePetRequest;
 use App\Modules\Pets\Http\Requests\UpdatePetRequest;
+use App\Modules\Pets\Inventory\Actions\ConsumePetItem;
 use App\Modules\Pets\Needs\Services\PetNeedsReader;
 use App\Modules\Progress\PetDevelopment\Models\PetMilestone;
 use App\Modules\Progress\TaskProgress\Services\TaskProgressService;
@@ -104,10 +105,32 @@ class PetController extends Controller
         return Inertia::render('Pets/Show', [
             'pet' => $this->petData($pet),
             'needs' => $petNeedsReader->currentValuesFor($pet),
+            'inventory' => [
+                'food_count' => $pet->inventory?->food_count ?? 0,
+                'water_count' => $pet->inventory?->water_count ?? 0,
+            ],
             'progress' => $progress['metrics'],
             'milestones' => $milestones,
             'streak' => $focusStreakService->forUser($user),
         ]);
+    }
+
+    public function feed(Request $request, string $pet, ConsumePetItem $consumePetItem): RedirectResponse
+    {
+        $pet = $request->user()->pets()->withTrashed()->findOrFail($pet);
+        Gate::authorize('update', $pet);
+        $consumePetItem->consumeFood($pet);
+
+        return to_route('pets.show', $pet)->with('status', 'Alimento consumido. Fome recuperada em até 20 pontos.');
+    }
+
+    public function giveWater(Request $request, string $pet, ConsumePetItem $consumePetItem): RedirectResponse
+    {
+        $pet = $request->user()->pets()->withTrashed()->findOrFail($pet);
+        Gate::authorize('update', $pet);
+        $consumePetItem->consumeWater($pet);
+
+        return to_route('pets.show', $pet)->with('status', 'Água consumida. Sede recuperada em até 20 pontos.');
     }
 
     public function edit(Request $request, string $pet): Response

@@ -43,6 +43,9 @@ it('creates all needs at one hundred with the pet in the same transaction', func
             ->and($states->get($needKey)->anchored_at->equalTo($createdAt))->toBeTrue()
             ->and($states->get($needKey)->is_frozen)->toBeFalse();
     }
+
+    expect($pet->inventory()->firstOrFail()->food_count)->toBe(0)
+        ->and($pet->inventory()->firstOrFail()->water_count)->toBe(0);
 });
 
 it('rolls back pet creation if need initialization fails', function () {

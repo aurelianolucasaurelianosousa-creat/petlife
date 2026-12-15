@@ -12,6 +12,10 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    inventory: {
+        type: Object,
+        required: true,
+    },
     progress: {
         type: Object,
         required: true,
@@ -27,6 +31,8 @@ const props = defineProps({
 })
 
 const archiveForm = useForm({});
+const feedForm = useForm({});
+const waterForm = useForm({});
 
 const needMeters = [
     { key: 'hunger', label: 'Fome' },
@@ -154,6 +160,14 @@ function archivePet() {
     if (window.confirm(`Tem certeza que deseja arquivar ${props.pet.name}?`)) {
         archiveForm.delete(`/pets/${props.pet.id}`);
     }
+}
+
+function feedPet() {
+    feedForm.post(`/pets/${props.pet.id}/feed`);
+}
+
+function givePetWater() {
+    waterForm.post(`/pets/${props.pet.id}/water`);
 }
 </script>
 
@@ -326,6 +340,27 @@ function archivePet() {
                                 />
                             </div>
                         </div>
+                    </div>
+                    <p class="mt-5 text-sm font-medium text-slate-600">
+                        Inventário: {{ inventory.food_count }} alimentos · {{ inventory.water_count }} águas
+                    </p>
+                    <div v-if="!pet.deleted_at" class="mt-6 flex flex-wrap gap-3">
+                        <button
+                            type="button"
+                            class="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+                            :disabled="feedForm.processing || inventory.food_count < 1"
+                            @click="feedPet"
+                        >
+                            {{ feedForm.processing ? 'Alimentando...' : `🍖 Alimentar (${inventory.food_count}/3)` }}
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded-xl border border-sky-200 bg-sky-50 px-4 py-2.5 text-sm font-bold text-sky-900 transition hover:bg-sky-100 disabled:cursor-not-allowed disabled:opacity-60"
+                            :disabled="waterForm.processing || inventory.water_count < 1"
+                            @click="givePetWater"
+                        >
+                            {{ waterForm.processing ? 'Oferecendo água...' : `💧 Dar água (${inventory.water_count}/3)` }}
+                        </button>
                     </div>
                 </article>
 

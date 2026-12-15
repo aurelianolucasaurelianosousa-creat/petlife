@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Modules\Pets\Inventory\Models\PetInventory;
 use App\Modules\Pets\Needs\Models\PetNeedState;
 use App\Modules\Progress\PetDevelopment\Models\PetDevelopmentRecord;
 use App\Modules\Progress\PetDevelopment\Models\PetMilestone;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Pet extends Model
@@ -64,5 +66,10 @@ class Pet extends Model
     public function needStates(): HasMany
     {
         return $this->hasMany(PetNeedState::class);
+    }
+
+    public function inventory(): HasOne
+    {
+        return $this->hasOne(PetInventory::class);
     }
 }

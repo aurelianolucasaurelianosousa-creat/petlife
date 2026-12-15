@@ -4,6 +4,7 @@ namespace App\Modules\Pets\Actions;
 
 use App\Models\Pet;
 use App\Models\User;
+use App\Modules\Pets\Inventory\Actions\InitializePetInventory;
 use App\Modules\Pets\Needs\Actions\InitializePetNeeds;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +15,10 @@ use Throwable;
 
 class CreatePet
 {
-    public function __construct(private InitializePetNeeds $initializePetNeeds) {}
+    public function __construct(
+        private InitializePetNeeds $initializePetNeeds,
+        private InitializePetInventory $initializePetInventory,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $data
@@ -36,6 +40,7 @@ class CreatePet
             return DB::transaction(function () use ($owner, $data, $photoPath): Pet {
                 $pet = $owner->pets()->create([...$data, 'photo_path' => $photoPath]);
                 $this->initializePetNeeds->execute($pet);
+                $this->initializePetInventory->execute($pet);
 
                 return $pet;
             });

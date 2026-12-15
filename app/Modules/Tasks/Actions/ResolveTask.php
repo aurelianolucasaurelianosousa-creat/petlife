@@ -5,6 +5,7 @@ namespace App\Modules\Tasks\Actions;
 use App\Models\Pet;
 use App\Models\Task;
 use App\Models\TaskSeries;
+use App\Modules\Pets\Inventory\Actions\GrantTaskRewards;
 use App\Modules\Pets\Needs\Actions\RewardPetHappiness;
 use App\Modules\Tasks\Enums\TaskStatus;
 use App\Modules\Tasks\Services\RecurrenceScheduler;
@@ -16,6 +17,7 @@ class ResolveTask
     public function __construct(
         private readonly RecurrenceScheduler $scheduler,
         private readonly RewardPetHappiness $rewardPetHappiness,
+        private readonly GrantTaskRewards $grantTaskRewards,
     ) {}
 
     public function execute(Task $task, TaskStatus $status): Task
@@ -41,6 +43,7 @@ class ResolveTask
 
             if ($status === TaskStatus::Completed) {
                 $this->rewardPetHappiness->execute($pet, $resolvedAt);
+                $this->grantTaskRewards->execute($task);
             }
 
             if ($task->task_series_id === null) {
