@@ -92,7 +92,7 @@ it('reflects task completion, cancellation, and edits in progress metrics and hi
     $this->actingAs($user)
         ->getJson(route('api.task-progress.index', $filters))
         ->assertOk()
-        ->assertJsonPath('metrics.pending', 2)
+        ->assertJsonPath('metrics.pending', 1)
         ->assertJsonPath('metrics.overdue', 1)
         ->assertJsonPath('metrics.canceled', 0);
 
@@ -108,7 +108,7 @@ it('reflects task completion, cancellation, and edits in progress metrics and hi
     $this->getJson(route('api.task-progress.index', $filters))
         ->assertOk()
         ->assertJsonPath('metrics.completed', 1)
-        ->assertJsonPath('metrics.pending', 1)
+        ->assertJsonPath('metrics.pending', 0)
         ->assertJsonPath('metrics.overdue', 1)
         ->assertJsonPath('metrics.canceled', 1)
         ->assertJsonPath('metrics.completion_rate', 0.5)
@@ -147,7 +147,7 @@ it('calculates status metrics and completion rate from completed and canceled ta
     ]))->assertOk();
 
     $response->assertJsonPath('metrics.completed', 1)
-        ->assertJsonPath('metrics.pending', 2)
+        ->assertJsonPath('metrics.pending', 1)
         ->assertJsonPath('metrics.overdue', 1)
         ->assertJsonPath('metrics.canceled', 1)
         ->assertJsonPath('metrics.completion_rate', 0.5)
@@ -185,7 +185,7 @@ it('includes overdue pending tasks carried into the current period while keeping
         'pet_id' => $pet->id,
     ]))->assertOk();
 
-    $currentPeriod->assertJsonPath('metrics.pending', 2)
+    $currentPeriod->assertJsonPath('metrics.pending', 1)
         ->assertJsonPath('metrics.overdue', 1)
         ->assertJsonCount(2, 'history.data')
         ->assertJsonFragment(['id' => $overdue->id, 'status' => 'pending', 'is_overdue' => true])
@@ -204,7 +204,7 @@ it('includes overdue pending tasks carried into the current period while keeping
     CarbonImmutable::setTestNow();
 });
 
-it('compares today task times consistently at and around the current minute', function () {
+it('compares today task times consistently at and around the current second', function () {
     CarbonImmutable::setTestNow(
         CarbonImmutable::create(2026, 12, 15, 9, 32, 0, (string) config('app.timezone')),
     );
@@ -212,7 +212,7 @@ it('compares today task times consistently at and around the current minute', fu
     $pet = createTaskProgressPet($user);
     $future = createTaskProgressTask($user, $pet, [
         'scheduled_date' => '2026-12-15',
-        'scheduled_time' => '10:00',
+        'scheduled_time' => '09:32:01',
     ]);
     $atCurrentTime = createTaskProgressTask($user, $pet, [
         'scheduled_date' => '2026-12-15',
@@ -220,7 +220,7 @@ it('compares today task times consistently at and around the current minute', fu
     ]);
     $past = createTaskProgressTask($user, $pet, [
         'scheduled_date' => '2026-12-15',
-        'scheduled_time' => '09:31',
+        'scheduled_time' => '09:31:59',
     ]);
     $withoutTime = createTaskProgressTask($user, $pet, [
         'scheduled_date' => '2026-12-15',
@@ -232,12 +232,56 @@ it('compares today task times consistently at and around the current minute', fu
     ]))->assertOk();
 
     $response->assertJsonFragment(['id' => $past->id, 'is_overdue' => true])
-        ->assertJsonPath('metrics.pending', 4)
+        ->assertJsonPath('metrics.pending', 3)
         ->assertJsonPath('metrics.overdue', 1)
         ->assertJsonFragment(['id' => $future->id, 'is_overdue' => false])
         ->assertJsonFragment(['id' => $atCurrentTime->id, 'is_overdue' => false])
         ->assertJsonFragment(['id' => $past->id, 'is_overdue' => true])
         ->assertJsonFragment(['id' => $withoutTime->id, 'is_overdue' => false]);
+
+    CarbonImmutable::setTestNow();
+});
+
+it('counts pending and overdue tasks as mutually exclusive categories', function () {
+    CarbonImmutable::setTestNow(
+        CarbonImmutable::create(2026, 12, 15, 9, 32, 0, (string) config('app.timezone')),
+    );
+    $user = User::factory()->create();
+    $pet = createTaskProgressPet($user);
+    $pending = createTaskProgressTask($user, $pet, [
+        'scheduled_date' => '2026-12-15',
+        'scheduled_time' => '09:32:00',
+    ]);
+    $overdue = createTaskProgressTask($user, $pet, [
+        'scheduled_date' => '2026-12-15',
+        'scheduled_time' => '09:31:59',
+    ]);
+    $completed = createTaskProgressTask($user, $pet, [
+        'status' => TaskStatus::Completed,
+        'scheduled_date' => '2026-12-14',
+        'completed_at' => '2026-12-15 09:00:00',
+    ]);
+    $canceled = createTaskProgressTask($user, $pet, [
+        'status' => TaskStatus::Canceled,
+        'scheduled_date' => '2026-12-14',
+        'cancelled_at' => '2026-12-15 09:00:00',
+    ]);
+
+    $response = $this->actingAs($user)->getJson(route('api.task-progress.index', [
+        'from' => '2026-12-15',
+        'to' => '2026-12-15',
+    ]))->assertOk();
+
+    $response->assertJsonPath('metrics.pending', 1)
+        ->assertJsonPath('metrics.overdue', 1)
+        ->assertJsonPath('metrics.completed', 1)
+        ->assertJsonPath('metrics.canceled', 1)
+        ->assertJsonFragment(['id' => $pending->id, 'status' => 'pending', 'is_overdue' => false])
+        ->assertJsonFragment(['id' => $overdue->id, 'status' => 'pending', 'is_overdue' => true])
+        ->assertJsonFragment(['id' => $completed->id, 'status' => 'completed', 'is_overdue' => false])
+        ->assertJsonFragment(['id' => $canceled->id, 'status' => 'canceled', 'is_overdue' => false]);
+
+    expect($response->json('metrics.pending') + $response->json('metrics.overdue'))->toBe(2);
 
     CarbonImmutable::setTestNow();
 });

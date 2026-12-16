@@ -17,34 +17,41 @@ class TaskProgressService
     public function forUser(User $user, array $filters): array
     {
         $timezone = (string) config('app.timezone', 'America/Sao_Paulo');
-        $now = CarbonImmutable::now($timezone);
+        $now = CarbonImmutable::now($timezone)->startOfSecond();
         $petId = isset($filters['pet_id']) && $filters['pet_id'] !== ''
             ? (int) $filters['pet_id']
             : null;
         $query = $this->tasksForPeriod($user, $filters['from'], $filters['to'], $petId, $now);
+        $overdueCondition = <<<'SQL'
+            DATE(scheduled_date) < ?
+            OR (
+                DATE(scheduled_date) = ?
+                AND scheduled_time IS NOT NULL
+                AND TIME(scheduled_time) < ?
+            )
+            SQL;
 
         $counts = (clone $query)
             ->selectRaw(
-                <<<'SQL'
+                <<<SQL
                     COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS completed_count,
-                    COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS pending_count,
+                    COALESCE(SUM(CASE
+                        WHEN status = ? AND NOT ({$overdueCondition})
+                        THEN 1 ELSE 0
+                    END), 0) AS pending_count,
                     COALESCE(SUM(CASE WHEN status = ? THEN 1 ELSE 0 END), 0) AS canceled_count,
                     COALESCE(SUM(CASE
                         WHEN status = ?
-                        AND (
-                            DATE(scheduled_date) < ?
-                            OR (
-                                DATE(scheduled_date) = ?
-                                AND scheduled_time IS NOT NULL
-                                AND TIME(scheduled_time) < ?
-                            )
-                        )
+                        AND ({$overdueCondition})
                         THEN 1 ELSE 0
                     END), 0) AS overdue_count
                     SQL,
                 [
                     TaskStatus::Completed->value,
                     TaskStatus::Pending->value,
+                    $now->toDateString(),
+                    $now->toDateString(),
+                    $now->format('H:i:s'),
                     TaskStatus::Canceled->value,
                     TaskStatus::Pending->value,
                     $now->toDateString(),
