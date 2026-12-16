@@ -32,6 +32,11 @@ class PetPolicy
         return $user->is($pet->user) && ! $pet->trashed();
     }
 
+    public function forceDelete(User $user, Pet $pet): bool
+    {
+        return $user->is($pet->user);
+    }
+
     public function restore(User $user, Pet $pet): bool
     {
         return $user->is($pet->user);

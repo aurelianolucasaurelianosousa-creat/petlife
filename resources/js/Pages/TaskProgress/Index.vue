@@ -1,5 +1,6 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { router } from '@inertiajs/vue3';
+import { onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import PetLayout from '../../Layouts/PetLayout.vue';
 
 const props = defineProps({
@@ -18,6 +19,7 @@ const loadingMore = ref(false);
 const loaded = ref(false);
 const error = ref('');
 const retryRequest = ref({ url: null, append: false });
+let removeNavigateListener = null;
 
 class ApiError extends Error {
     constructor(message, status) {
@@ -167,6 +169,18 @@ function loadMore() {
     }
 }
 
+function refreshProgressOnFocus() {
+    loadProgress();
+}
+
+function refreshProgressOnNavigate(event) {
+    const url = new URL(event.detail.page.url, window.location.origin);
+
+    if (url.pathname === '/task-progress') {
+        loadProgress();
+    }
+}
+
 function formatDate(value) {
     const [year, month, day] = value.split('-').map(Number);
 
@@ -227,7 +241,16 @@ function formatRate(value) {
     }).format(value);
 }
 
-onMounted(() => loadProgress());
+onMounted(() => {
+    loadProgress();
+    removeNavigateListener = router.on('navigate', refreshProgressOnNavigate);
+    window.addEventListener('focus', refreshProgressOnFocus);
+});
+
+onBeforeUnmount(() => {
+    removeNavigateListener?.();
+    window.removeEventListener('focus', refreshProgressOnFocus);
+});
 </script>
 
 <template>
@@ -261,7 +284,9 @@ onMounted(() => loadProgress());
                     >
                 </label>
                 <p class="text-sm text-stone-600 sm:col-span-2 lg:col-span-4">
-                    O período considera a data agendada da tarefa, não a data em que foi concluída ou cancelada.
+                    O período usa a data de conclusão ou cancelamento das tarefas resolvidas e a data agendada das pendentes.
+                    Pendências vencidas antes do início aparecem se o período inclui hoje.
+                    Se não houver timestamp de resolução, usa a data agendada.
                 </p>
                 <label for="progress-pet" class="text-sm font-medium">
                     Pet
@@ -333,7 +358,9 @@ onMounted(() => loadProgress());
                 <section class="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-emerald-800 p-5 text-white sm:p-6" aria-label="Taxa de conclusão">
                     <div>
                         <p class="text-sm font-semibold uppercase tracking-wide text-emerald-100">Taxa de conclusão</p>
-                        <p class="mt-1 text-sm text-emerald-100">Canceladas não entram no cálculo.</p>
+                        <p class="mt-1 text-sm text-emerald-100">
+                            Concluídas ÷ (concluídas + canceladas); pendentes e atrasadas ficam fora.
+                        </p>
                     </div>
                     <p class="text-4xl font-bold">{{ formatRate(metrics.completion_rate) }}</p>
                 </section>

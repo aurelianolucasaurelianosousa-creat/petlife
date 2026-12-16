@@ -6,6 +6,7 @@ import PetDevelopmentForm from '../../resources/js/Modules/Progress/PetDevelopme
 import PetShowPage from '../../resources/js/Pages/Pets/Show.vue';
 
 const inertiaFormPost = vi.hoisted(() => vi.fn());
+const inertiaFormDelete = vi.hoisted(() => vi.fn());
 
 vi.mock('@inertiajs/vue3', () => ({
     Link: {
@@ -14,7 +15,7 @@ vi.mock('@inertiajs/vue3', () => ({
     },
     useForm: () => ({
         processing: false,
-        delete: vi.fn(),
+        delete: inertiaFormDelete,
         post: inertiaFormPost,
     }),
 }));
@@ -67,6 +68,12 @@ function petShowProps(overrides = {}) {
             water_count: 0,
             ...overrides.inventory,
         },
+        experience: {
+            level: 1,
+            xp: 0,
+            xp_progress: 0,
+            ...overrides.experience,
+        },
         progress: {
             completed: 0,
             pending: 0,
@@ -99,6 +106,7 @@ function responseForCollection(path, data = [], next = null, meta = null) {
 
 beforeEach(() => {
     inertiaFormPost.mockClear();
+    inertiaFormDelete.mockClear();
     vi.stubGlobal('fetch', vi.fn().mockImplementation((url) => {
         const path = new URL(url, window.location.origin).pathname;
 
@@ -663,10 +671,46 @@ describe('Pet Show page', () => {
         expect(waterButton.element.disabled).toBe(true);
     });
 
+    it('requires explicit confirmation naming the pet before permanent deletion', async () => {
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps(),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        await buttonWithText(wrapper, 'Excluir pet').trigger('click');
+
+        expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Luna'));
+        expect(inertiaFormDelete).toHaveBeenCalledWith('/pets/12/permanent');
+        confirm.mockRestore();
+    });
+
+    it('does not request permanent deletion when confirmation is declined', async () => {
+        const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+        const wrapper = mount(PetShowPage, {
+            props: petShowProps(),
+            global: {
+                stubs: {
+                    PetLayout: { template: '<main><slot /></main>' },
+                },
+            },
+        });
+
+        await buttonWithText(wrapper, 'Excluir pet').trigger('click');
+
+        expect(inertiaFormDelete).not.toHaveBeenCalled();
+        confirm.mockRestore();
+    });
+
     it('shows real need, task, milestone and Focus streak data without inventing progression states', () => {
         const wrapper = mount(PetShowPage, {
             props: petShowProps({
                 pet: { photo_url: '/pets/12/photo' },
+                experience: { level: 3, xp: 210, xp_progress: 10 },
                 streak: 3,
                 progress: {
                     completed: 2,
@@ -688,6 +732,10 @@ describe('Pet Show page', () => {
         expect(wrapper.find('img').attributes('class')).toContain('object-center');
         expect(wrapper.find('img').element.parentElement.className).toContain('aspect-[4/3]');
         expect(wrapper.text()).toContain('Luna');
+        expect(wrapper.text()).toContain('Nível 3');
+        expect(wrapper.text()).toContain('210 XP total');
+        expect(wrapper.text()).toContain('10/100 XP para o próximo nível');
+        expect(wrapper.find('[role="progressbar"][aria-label="Progresso para o nível 4"]').attributes('aria-valuenow')).toBe('10');
         expect(wrapper.text()).toContain('75%');
         expect(wrapper.text()).toContain('🔥 Sequência');
         expect(wrapper.text()).toContain('3 dias');

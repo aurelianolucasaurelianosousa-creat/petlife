@@ -482,11 +482,27 @@ it('enforces task and series ownership relationships in the database', function 
         'occurrence_number' => 2,
     ]))->toThrow(QueryException::class);
 
-    DB::table('task_series')->where('id', $seriesTask->task_series_id)->delete();
+    expect(fn () => DB::table('tasks')
+        ->where('id', $oneTimeTask->id)
+        ->update([
+            'task_series_user_id' => $otherPetSeries->user_id,
+            'task_series_pet_id' => $otherPetSeries->pet_id,
+            'task_series_id' => $otherPetSeries->id,
+        ]))->toThrow(QueryException::class)
+        ->and(fn () => DB::table('tasks')
+            ->where('id', $oneTimeTask->id)
+            ->update(['task_series_user_id' => $owner->id]))
+        ->toThrow(QueryException::class);
 
-    expect($seriesTask->fresh()->task_series_id)->toBeNull()
-        ->and($seriesTask->fresh()->getAttribute('task_series_user_id'))->toBeNull()
-        ->and($seriesTask->fresh()->getAttribute('task_series_pet_id'))->toBeNull()
+    expect(fn () => DB::table('task_series')
+        ->where('id', $seriesTask->task_series_id)
+        ->delete())->toThrow(QueryException::class);
+
+    expect($seriesTask->fresh()->task_series_id)->toBe($seriesTask->task_series_id)
+        ->and($seriesTask->fresh()->getAttribute('task_series_user_id'))->toBe($owner->id)
+        ->and($seriesTask->fresh()->getAttribute('task_series_pet_id'))->toBe($pet->id)
+        ->and($seriesTask->fresh()->user_id)->toBe($owner->id)
+        ->and($seriesTask->fresh()->pet_id)->toBe($pet->id)
         ->and($seriesTask->fresh()->status)->toBe(TaskStatus::Pending);
 });
 

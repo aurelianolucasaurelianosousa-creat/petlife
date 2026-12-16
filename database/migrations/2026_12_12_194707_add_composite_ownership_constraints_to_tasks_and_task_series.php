@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
+    public $withinTransaction = false;
+
     private const OWNERSHIP_TRIGGER_NAMES = [
         'tasks_series_ownership_insert',
         'tasks_series_ownership_update',
@@ -24,20 +26,43 @@ return new class extends Migration
 
     private const TASK_SERIES_TASK_FOREIGN_KEY = 'tasks_task_series_ownership_foreign';
 
-    private const TASK_SERIES_CHECK_NAME = 'tasks_series_ownership_check';
+    private const TASK_SERIES_OWNERSHIP_CHECK = 'tasks_series_ownership_check';
 
     private const TASK_SERIES_HELPER_COLUMNS = [
         'task_series_user_id',
         'task_series_pet_id',
-        'task_series_ownership_guard',
+    ];
+
+    private const SQLITE_TASKS_REBUILD_TABLE = 'tasks_ownership_rebuild_tmp';
+
+    private const SQLITE_TASKS_BACKUP_TABLE = 'tasks_ownership_rebuild_old';
+
+    private const TASKS_COLUMNS = [
+        'id',
+        'user_id',
+        'pet_id',
+        'task_series_id',
+        'occurrence_number',
+        'title',
+        'description',
+        'scheduled_date',
+        'scheduled_time',
+        'status',
+        'completed_at',
+        'cancelled_at',
+        'created_at',
+        'updated_at',
+        'task_series_user_id',
+        'task_series_pet_id',
     ];
 
     /**
      * Run the migrations.
      *
      * Suspend writes affecting Pets, Tasks, and TaskSeries before running this
-     * migration. MySQL does not make this sequence of DDL statements atomic;
-     * partial failures require manual schema recovery.
+     * migration. MySQL DDL is not atomic, and SQLite needs foreign keys
+     * temporarily disabled to rebuild tasks with its CHECK constraint.
+     * Partial failures require manual schema inspection and recovery.
      */
     public function up(): void
     {
@@ -88,7 +113,7 @@ return new class extends Migration
             )
                 ->references(['user_id', 'pet_id', 'id'])
                 ->on('task_series')
-                ->nullOnDelete();
+                ->restrictOnDelete();
             $table->dropForeign(['task_series_id']);
         });
 
@@ -109,6 +134,7 @@ return new class extends Migration
         $this->assertSupportedDriver();
         $this->assertExpectedOwnershipState(applied: true);
         $this->assertNoInconsistentOwnership();
+
         $this->dropTaskSeriesOwnershipCheck();
 
         Schema::table('tasks', function (Blueprint $table): void {
@@ -127,8 +153,15 @@ return new class extends Migration
             $table->foreign('pet_id')->references('id')->on('pets')->cascadeOnDelete();
 
             $table->dropIndex(self::TASK_SERIES_TASK_INDEX);
+        });
+
+        Schema::table('tasks', function (Blueprint $table): void {
             $table->dropIndex(self::OWNERSHIP_INDEXES['tasks']);
-            $table->dropColumn(self::TASK_SERIES_HELPER_COLUMNS);
+            $table->dropColumn(['task_series_user_id', 'task_series_pet_id']);
+        });
+
+        Schema::table('tasks', function (Blueprint $table): void {
+            $this->dropForeign($table, 'tasks_task_series_id_foreign', ['task_series_id']);
         });
 
         Schema::table('task_series', function (Blueprint $table): void {
@@ -138,6 +171,13 @@ return new class extends Migration
 
             $table->dropIndex(self::OWNERSHIP_INDEXES['task_series']);
             $table->dropUnique(self::TASK_SERIES_PARENT_INDEX);
+        });
+
+        Schema::table('tasks', function (Blueprint $table): void {
+            $table->foreign('task_series_id', 'tasks_task_series_id_foreign')
+                ->references('id')
+                ->on('task_series')
+                ->nullOnDelete();
         });
 
         Schema::table('pets', function (Blueprint $table): void {
@@ -249,7 +289,7 @@ return new class extends Migration
             'task_series',
             ['user_id', 'pet_id', 'id'],
             self::TASK_SERIES_TASK_FOREIGN_KEY,
-            'set null',
+            'restrict',
         );
         $taskSeriesAssociationForeignKeyCount = $this->countForeignKeysTouchingColumns(
             'tasks',
@@ -262,7 +302,17 @@ return new class extends Migration
             self::TASK_SERIES_HELPER_COLUMNS,
             Schema::getColumnListing('tasks'),
         ));
-        $checkState = $this->taskSeriesOwnershipCheckState();
+        $ownershipCheckState = $this->taskSeriesOwnershipCheckState();
+        $legacyGuardArtifactsPresent = Schema::hasTable('task_series_ownership_guard_values')
+            || Schema::hasColumn('tasks', 'task_series_ownership_guard')
+            || collect(Schema::getForeignKeys('tasks'))
+                ->contains(static fn (array $foreignKey): bool => $foreignKey['name']
+                    === 'tasks_series_ownership_guard_foreign');
+        $sqliteRebuildArtifactsPresent = DB::connection()->getDriverName() === 'sqlite'
+            && (
+                Schema::hasTable(self::SQLITE_TASKS_REBUILD_TABLE)
+                || Schema::hasTable(self::SQLITE_TASKS_BACKUP_TABLE)
+            );
         $ownershipTriggers = $this->existingOwnershipTriggers();
 
         $isOriginalState = $petCompositeIndexCount === 0
@@ -282,7 +332,9 @@ return new class extends Migration
             && $tasksUserForeignKeyCount === 1
             && $tasksPetForeignKeyCount === 1
             && $helperColumnCount === 0
-            && $checkState === 'missing'
+            && $ownershipCheckState === 'missing'
+            && ! $legacyGuardArtifactsPresent
+            && ! $sqliteRebuildArtifactsPresent
             && $ownershipTriggers === [];
 
         $isAppliedState = $petCompositeIndexPresent
@@ -303,7 +355,9 @@ return new class extends Migration
             && $tasksUserForeignKeyCount === 0
             && $tasksPetForeignKeyCount === 0
             && $helperColumnCount === count(self::TASK_SERIES_HELPER_COLUMNS)
-            && $checkState === 'valid'
+            && $ownershipCheckState === 'valid'
+            && ! $legacyGuardArtifactsPresent
+            && ! $sqliteRebuildArtifactsPresent
             && $ownershipTriggers === [];
 
         if (($applied && $isAppliedState) || (! $applied && $isOriginalState)) {
@@ -329,7 +383,8 @@ return new class extends Migration
             .'tasks composite FKs=%d, series association FKs=%d (expected 1), legacy series FKs=%d, '
             .'ownership indexes task_series=%s, tasks=%s, parent=%s, series association=%s, '
             .'ownership FKs task_series=%d (expected 2 or 1), tasks=%d (expected 2 or 1), '
-            .'legacy simple ownership FKs=%d/4, helper columns=%d/%d, check=%s, legacy triggers=%s',
+            .'legacy simple ownership FKs=%d/4, helper columns=%d/%d, ownership check=%s, '
+            .'legacy guard artifacts=%s, SQLite rebuild artifacts=%s, legacy triggers=%s',
             $petCompositeIndexCount,
             $petCompositeIndexPresent ? 'yes' : 'no',
             $taskSeriesCompositeForeignKeyCount,
@@ -348,7 +403,9 @@ return new class extends Migration
                 + $tasksPetForeignKeyCount,
             $helperColumnCount,
             count(self::TASK_SERIES_HELPER_COLUMNS),
-            $checkState,
+            $ownershipCheckState,
+            $legacyGuardArtifactsPresent ? 'present' : 'none',
+            $sqliteRebuildArtifactsPresent ? 'present' : 'none',
             $ownershipTriggers === [] ? 'none' : implode(', ', $ownershipTriggers),
         );
 
@@ -408,7 +465,7 @@ return new class extends Migration
                 array_map('strtolower', $foreignKey['columns']) === $columns
                 && strtolower($foreignKey['foreign_table']) === $physicalReferencedTable
                 && array_map('strtolower', $foreignKey['foreign_columns']) === $referencedColumns
-                && strtolower((string) $foreignKey['on_delete']) === $onDelete
+                && $this->foreignKeyDeleteRuleMatches((string) $foreignKey['on_delete'], $onDelete)
                 && ($foreignKey['name'] === null || strtolower($foreignKey['name']) === $expectedName)
             ) {
                 $matchingForeignKeys++;
@@ -416,6 +473,18 @@ return new class extends Migration
         }
 
         return $matchingForeignKeys;
+    }
+
+    private function foreignKeyDeleteRuleMatches(string $actualRule, string $expectedRule): bool
+    {
+        $actualRule = strtolower($actualRule);
+        $expectedRule = strtolower($expectedRule);
+
+        if ($expectedRule === 'restrict') {
+            return in_array($actualRule, ['restrict', 'no action'], true);
+        }
+
+        return $actualRule === $expectedRule;
     }
 
     /**
@@ -458,10 +527,9 @@ return new class extends Migration
     private function taskSeriesOwnershipCheckState(): string
     {
         if (DB::connection()->getDriverName() === 'sqlite') {
-            $tableName = DB::connection()->getTablePrefix().'tasks';
             $definition = DB::table('sqlite_master')
                 ->where('type', 'table')
-                ->where('name', $tableName)
+                ->where('name', DB::connection()->getTablePrefix().'tasks')
                 ->value('sql');
 
             if (! is_string($definition)) {
@@ -469,43 +537,45 @@ return new class extends Migration
             }
 
             $normalizedDefinition = $this->normalizeSql($definition);
-            $normalizedName = $this->normalizeSql(self::TASK_SERIES_CHECK_NAME);
-            $constraintMarker = 'constraint'.$normalizedName.'check';
-            $constraintCount = substr_count($normalizedDefinition, $constraintMarker);
+            $constraint = 'constraint'
+                .$this->normalizeSql(self::TASK_SERIES_OWNERSHIP_CHECK)
+                .'check'
+                .$this->normalizeSql($this->taskSeriesOwnershipCheckExpression());
 
-            if ($constraintCount === 0) {
-                return 'missing';
+            if (str_contains($normalizedDefinition, $constraint)) {
+                return 'valid';
             }
 
-            return $constraintCount === 1 && str_contains(
-                $normalizedDefinition,
-                $this->normalizeSql($this->taskSeriesOwnershipCheckExpression()),
-            ) ? 'valid' : 'unexpected definition';
+            return str_contains($normalizedDefinition, 'check')
+                ? 'unexpected definition'
+                : 'missing';
         }
 
         $schema = DB::connection()->getDatabaseName();
-        $constraints = DB::table('information_schema.TABLE_CONSTRAINTS')
-            ->where('TABLE_SCHEMA', $schema)
-            ->where('TABLE_NAME', DB::connection()->getTablePrefix().'tasks')
-            ->where('CONSTRAINT_NAME', self::TASK_SERIES_CHECK_NAME)
-            ->where('CONSTRAINT_TYPE', 'CHECK')
-            ->get(['CONSTRAINT_NAME', 'ENFORCED']);
+        $constraint = DB::table('information_schema.TABLE_CONSTRAINTS as tc')
+            ->join('information_schema.CHECK_CONSTRAINTS as cc', function ($join): void {
+                $join->on('cc.CONSTRAINT_SCHEMA', '=', 'tc.CONSTRAINT_SCHEMA')
+                    ->on('cc.CONSTRAINT_NAME', '=', 'tc.CONSTRAINT_NAME');
+            })
+            ->where('tc.CONSTRAINT_SCHEMA', $schema)
+            ->where('tc.TABLE_NAME', DB::connection()->getTablePrefix().'tasks')
+            ->where('tc.CONSTRAINT_NAME', self::TASK_SERIES_OWNERSHIP_CHECK)
+            ->where('tc.CONSTRAINT_TYPE', 'CHECK')
+            ->first(['tc.ENFORCED', 'cc.CHECK_CLAUSE']);
 
-        if ($constraints->isEmpty()) {
-            return 'missing';
+        if ($constraint === null) {
+            $hasOtherCheck = DB::table('information_schema.TABLE_CONSTRAINTS')
+                ->where('CONSTRAINT_SCHEMA', $schema)
+                ->where('TABLE_NAME', DB::connection()->getTablePrefix().'tasks')
+                ->where('CONSTRAINT_TYPE', 'CHECK')
+                ->exists();
+
+            return $hasOtherCheck ? 'unexpected definition' : 'missing';
         }
 
-        if ($constraints->count() !== 1 || strtoupper((string) $constraints->first()->ENFORCED) !== 'YES') {
-            return 'unexpected definition';
-        }
-
-        $checkClause = DB::table('information_schema.CHECK_CONSTRAINTS')
-            ->where('CONSTRAINT_SCHEMA', $schema)
-            ->where('CONSTRAINT_NAME', self::TASK_SERIES_CHECK_NAME)
-            ->value('CHECK_CLAUSE');
-
-        return is_string($checkClause)
-            && $this->normalizeSql($checkClause) === $this->normalizeSql($this->taskSeriesOwnershipCheckExpression())
+        return strtoupper((string) $constraint->ENFORCED) === 'YES'
+            && $this->normalizeSql((string) $constraint->CHECK_CLAUSE)
+                === $this->normalizeSql($this->taskSeriesOwnershipCheckExpression())
                 ? 'valid'
                 : 'unexpected definition';
     }
@@ -518,19 +588,15 @@ return new class extends Migration
     private function taskSeriesOwnershipCheckExpression(): string
     {
         $grammar = DB::connection()->getQueryGrammar();
-        $guard = $grammar->wrap('task_series_ownership_guard');
         $seriesId = $grammar->wrap('task_series_id');
         $seriesUserId = $grammar->wrap('task_series_user_id');
         $seriesPetId = $grammar->wrap('task_series_pet_id');
         $userId = $grammar->wrap('user_id');
         $petId = $grammar->wrap('pet_id');
 
-        return "{$guard} = 1 AND ("
-            ."({$seriesId} IS NULL AND {$seriesUserId} IS NULL AND {$seriesPetId} IS NULL)"
-            .' OR '
-            ."({$seriesId} IS NOT NULL AND {$seriesUserId} IS NOT NULL AND {$seriesPetId} IS NOT NULL"
-            ." AND {$seriesUserId} = {$userId} AND {$seriesPetId} = {$petId})"
-            .')';
+        return "({$seriesId} IS NULL AND {$seriesUserId} IS NULL AND {$seriesPetId} IS NULL) "
+            ."OR ({$seriesId} IS NOT NULL AND {$seriesUserId} IS NOT NULL AND {$seriesPetId} IS NOT NULL "
+            ."AND {$seriesUserId} = {$userId} AND {$seriesPetId} = {$petId})";
     }
 
     private function backfillTaskSeriesOwnership(): void
@@ -561,39 +627,202 @@ return new class extends Migration
 
     private function addTaskSeriesOwnershipCheck(): void
     {
-        $grammar = DB::connection()->getQueryGrammar();
-        $table = $grammar->wrapTable('tasks');
-        $guard = $grammar->wrap('task_series_ownership_guard');
-        $constraint = $grammar->wrap(self::TASK_SERIES_CHECK_NAME);
-        $expression = $this->taskSeriesOwnershipCheckExpression();
-
         if (DB::connection()->getDriverName() === 'sqlite') {
-            // SQLite can add a cross-column CHECK without rebuilding tasks by attaching it to this guard column.
-            DB::statement(
-                "ALTER TABLE {$table} ADD COLUMN {$guard} INTEGER NOT NULL DEFAULT 1 "
-                ."CONSTRAINT {$constraint} CHECK ({$expression})",
-            );
+            $this->rebuildSqliteTasksTable(withOwnershipCheck: true);
 
             return;
         }
 
-        DB::statement(
-            "ALTER TABLE {$table} ADD COLUMN {$guard} TINYINT UNSIGNED NOT NULL DEFAULT 1, "
-            ."ADD CONSTRAINT {$constraint} CHECK ({$expression}) ENFORCED",
-        );
+        $grammar = DB::connection()->getSchemaGrammar();
+        DB::statement(sprintf(
+            'ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s) ENFORCED',
+            $grammar->wrapTable('tasks'),
+            $grammar->wrap(self::TASK_SERIES_OWNERSHIP_CHECK),
+            $this->taskSeriesOwnershipCheckExpression(),
+        ));
     }
 
     private function dropTaskSeriesOwnershipCheck(): void
     {
         if (DB::connection()->getDriverName() === 'sqlite') {
+            $this->rebuildSqliteTasksTable(withOwnershipCheck: false);
+
             return;
         }
 
-        $grammar = DB::connection()->getQueryGrammar();
-        $table = $grammar->wrapTable('tasks');
-        $constraint = $grammar->wrap(self::TASK_SERIES_CHECK_NAME);
+        $grammar = DB::connection()->getSchemaGrammar();
+        DB::statement(sprintf(
+            'ALTER TABLE %s DROP CHECK %s',
+            $grammar->wrapTable('tasks'),
+            $grammar->wrap(self::TASK_SERIES_OWNERSHIP_CHECK),
+        ));
+    }
 
-        DB::statement("ALTER TABLE {$table} DROP CHECK {$constraint}");
+    private function rebuildSqliteTasksTable(bool $withOwnershipCheck): void
+    {
+        $connection = DB::connection();
+        $grammar = $connection->getSchemaGrammar();
+        $wrap = fn (string $identifier): string => $grammar->wrap($identifier);
+        $indexes = Schema::getIndexes('tasks');
+
+        foreach ($indexes as $index) {
+            if (($index['primary'] ?? false) || strtolower((string) ($index['type'] ?? 'btree')) === 'btree') {
+                continue;
+            }
+
+            throw new RuntimeException(
+                "Cannot rebuild SQLite tasks table with unsupported index type [{$index['type']}].",
+            );
+        }
+
+        if (
+            Schema::hasTable(self::SQLITE_TASKS_REBUILD_TABLE)
+            || Schema::hasTable(self::SQLITE_TASKS_BACKUP_TABLE)
+        ) {
+            throw new RuntimeException(
+                'SQLite tasks table rebuild artifacts already exist. Preserve the schema and inspect them manually.',
+            );
+        }
+
+        $definitions = [
+            $wrap('id').' INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL',
+            $wrap('user_id').' INTEGER NOT NULL',
+            $wrap('pet_id').' INTEGER NOT NULL',
+            $wrap('task_series_id').' INTEGER',
+            $wrap('occurrence_number').' INTEGER',
+            $wrap('title').' VARCHAR(120) NOT NULL',
+            $wrap('description').' TEXT',
+            $wrap('scheduled_date').' DATE NOT NULL',
+            $wrap('scheduled_time').' TIME',
+            $wrap('status')." VARCHAR(16) NOT NULL DEFAULT 'pending'",
+            $wrap('completed_at').' DATETIME',
+            $wrap('cancelled_at').' DATETIME',
+            $wrap('created_at').' DATETIME',
+            $wrap('updated_at').' DATETIME',
+            $wrap('task_series_user_id').' INTEGER',
+            $wrap('task_series_pet_id').' INTEGER',
+            sprintf(
+                'CONSTRAINT %s FOREIGN KEY (%s, %s) REFERENCES %s (%s, %s) ON DELETE CASCADE',
+                $wrap('tasks_user_id_pet_id_foreign'),
+                $wrap('user_id'),
+                $wrap('pet_id'),
+                $grammar->wrapTable('pets'),
+                $wrap('user_id'),
+                $wrap('id'),
+            ),
+            sprintf(
+                'CONSTRAINT %s FOREIGN KEY (%s, %s, %s) REFERENCES %s (%s, %s, %s) ON DELETE RESTRICT',
+                $wrap(self::TASK_SERIES_TASK_FOREIGN_KEY),
+                $wrap('task_series_user_id'),
+                $wrap('task_series_pet_id'),
+                $wrap('task_series_id'),
+                $grammar->wrapTable('task_series'),
+                $wrap('user_id'),
+                $wrap('pet_id'),
+                $wrap('id'),
+            ),
+        ];
+
+        if ($withOwnershipCheck) {
+            $definitions[] = sprintf(
+                'CONSTRAINT %s CHECK (%s)',
+                $wrap(self::TASK_SERIES_OWNERSHIP_CHECK),
+                $this->taskSeriesOwnershipCheckExpression(),
+            );
+        }
+
+        $physicalTable = $connection->getTablePrefix().'tasks';
+        $previousSequence = $this->sqliteSequenceFor($physicalTable);
+        $foreignKeysEnabled = (int) $connection->selectOne('PRAGMA foreign_keys')->foreign_keys === 1;
+        $connection->statement('PRAGMA foreign_keys = OFF');
+
+        try {
+            $connection->transaction(function () use (
+                $connection,
+                $grammar,
+                $definitions,
+                $indexes,
+                $physicalTable,
+                $previousSequence,
+            ): void {
+                $legacyAlterTable = (int) $connection->selectOne('PRAGMA legacy_alter_table')->legacy_alter_table;
+                $connection->statement('PRAGMA legacy_alter_table = ON');
+
+                try {
+                    $connection->statement(sprintf(
+                        'CREATE TABLE %s (%s)',
+                        $grammar->wrapTable(self::SQLITE_TASKS_REBUILD_TABLE),
+                        implode(', ', $definitions),
+                    ));
+                    $connection->table(self::SQLITE_TASKS_REBUILD_TABLE)->insertUsing(
+                        self::TASKS_COLUMNS,
+                        $connection->table('tasks')->select(self::TASKS_COLUMNS),
+                    );
+
+                    Schema::rename('tasks', self::SQLITE_TASKS_BACKUP_TABLE);
+                    Schema::rename(self::SQLITE_TASKS_REBUILD_TABLE, 'tasks');
+                    Schema::drop(self::SQLITE_TASKS_BACKUP_TABLE);
+
+                    foreach ($indexes as $index) {
+                        if ($index['primary'] ?? false) {
+                            continue;
+                        }
+
+                        Schema::table('tasks', function (Blueprint $table) use ($index): void {
+                            if ($index['unique']) {
+                                $table->unique($index['columns'], $index['name']);
+
+                                return;
+                            }
+
+                            $table->index($index['columns'], $index['name']);
+                        });
+                    }
+
+                    $this->preserveSqliteSequence(
+                        $physicalTable,
+                        $previousSequence,
+                        $this->sqliteSequenceFor($physicalTable),
+                    );
+                } finally {
+                    $connection->statement(
+                        'PRAGMA legacy_alter_table = '.($legacyAlterTable === 1 ? 'ON' : 'OFF'),
+                    );
+                }
+            });
+        } finally {
+            $connection->statement(
+                'PRAGMA foreign_keys = '.($foreignKeysEnabled ? 'ON' : 'OFF'),
+            );
+        }
+    }
+
+    private function sqliteSequenceFor(string $physicalTable): ?int
+    {
+        $sequence = DB::selectOne(
+            'SELECT seq FROM sqlite_sequence WHERE name = ?',
+            [$physicalTable],
+        );
+
+        return $sequence === null ? null : (int) $sequence->seq;
+    }
+
+    private function preserveSqliteSequence(
+        string $physicalTable,
+        ?int $previousSequence,
+        ?int $rebuiltSequence,
+    ): void {
+        if ($previousSequence === null) {
+            return;
+        }
+
+        $sequence = max($previousSequence, $rebuiltSequence ?? 0);
+
+        DB::statement('DELETE FROM sqlite_sequence WHERE name = ?', [$physicalTable]);
+        DB::insert(
+            'INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)',
+            [$physicalTable, $sequence],
+        );
     }
 
     private function countOwnershipForeignKeys(string $table): int

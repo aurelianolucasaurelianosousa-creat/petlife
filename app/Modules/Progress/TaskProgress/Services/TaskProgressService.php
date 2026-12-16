@@ -21,7 +21,7 @@ class TaskProgressService
         $petId = isset($filters['pet_id']) && $filters['pet_id'] !== ''
             ? (int) $filters['pet_id']
             : null;
-        $query = $this->tasksForPeriod($user, $filters['from'], $filters['to'], $petId);
+        $query = $this->tasksForPeriod($user, $filters['from'], $filters['to'], $petId, $now);
 
         $counts = (clone $query)
             ->selectRaw(
@@ -32,11 +32,11 @@ class TaskProgressService
                     COALESCE(SUM(CASE
                         WHEN status = ?
                         AND (
-                            scheduled_date < ?
+                            DATE(scheduled_date) < ?
                             OR (
-                                scheduled_date = ?
+                                DATE(scheduled_date) = ?
                                 AND scheduled_time IS NOT NULL
-                                AND scheduled_time < ?
+                                AND TIME(scheduled_time) < ?
                             )
                         )
                         THEN 1 ELSE 0
@@ -56,7 +56,8 @@ class TaskProgressService
 
         $completed = (int) $counts->completed_count;
         $pending = (int) $counts->pending_count;
-        $denominator = $completed + $pending;
+        $canceled = (int) $counts->canceled_count;
+        $denominator = $completed + $canceled;
 
         $history = $query
             ->with([
@@ -95,22 +96,71 @@ class TaskProgressService
                 'completed' => $completed,
                 'pending' => $pending,
                 'overdue' => (int) $counts->overdue_count,
-                'canceled' => (int) $counts->canceled_count,
-                'completion_rate' => $denominator === 0 ? null : $completed / $denominator,
+                'canceled' => $canceled,
+                'completion_rate' => $denominator === 0 ? 0 : $completed / $denominator,
             ],
             'history' => $history,
         ];
     }
 
-    private function tasksForPeriod(User $user, string $from, string $to, ?int $petId): Builder
-    {
+    private function tasksForPeriod(
+        User $user,
+        string $from,
+        string $to,
+        ?int $petId,
+        CarbonImmutable $now,
+    ): Builder {
         $exclusiveEnd = CarbonImmutable::parse($to, (string) config('app.timezone'))
             ->addDay()
             ->toDateString();
+        $today = $now->toDateString();
+        $periodIncludesToday = $from <= $today && $to >= $today;
+        $resolvedDateRange = static function (
+            Builder $query,
+            string $timestampColumn,
+        ) use ($from, $to, $exclusiveEnd): void {
+            $query->where(function (Builder $query) use ($timestampColumn, $from, $to, $exclusiveEnd): void {
+                $query->where(function (Builder $query) use ($timestampColumn, $from, $to): void {
+                    $query->whereNotNull($timestampColumn)
+                        ->whereDate($timestampColumn, '>=', $from)
+                        ->whereDate($timestampColumn, '<=', $to);
+                })->orWhere(function (Builder $query) use ($timestampColumn, $from, $exclusiveEnd): void {
+                    $query->whereNull($timestampColumn)
+                        ->where('scheduled_date', '>=', $from)
+                        ->where('scheduled_date', '<', $exclusiveEnd);
+                });
+            });
+        };
 
         return $user->tasks()->getQuery()
-            ->where('scheduled_date', '>=', $from)
-            ->where('scheduled_date', '<', $exclusiveEnd)
+            ->where(function (Builder $query) use (
+                $resolvedDateRange,
+                $from,
+                $exclusiveEnd,
+                $periodIncludesToday,
+            ): void {
+                $query->where(function (Builder $query) use ($resolvedDateRange): void {
+                    $query->where('status', TaskStatus::Completed->value)
+                        ->where(function (Builder $query) use ($resolvedDateRange): void {
+                            $resolvedDateRange($query, 'completed_at');
+                        });
+                })->orWhere(function (Builder $query) use ($resolvedDateRange): void {
+                    $query->where('status', TaskStatus::Canceled->value)
+                        ->where(function (Builder $query) use ($resolvedDateRange): void {
+                            $resolvedDateRange($query, 'cancelled_at');
+                        });
+                })->orWhere(function (Builder $query) use ($from, $exclusiveEnd, $periodIncludesToday): void {
+                    $query->where('status', TaskStatus::Pending->value)
+                        ->where(function (Builder $query) use ($from, $exclusiveEnd, $periodIncludesToday): void {
+                            $query->where('scheduled_date', '>=', $from)
+                                ->where('scheduled_date', '<', $exclusiveEnd);
+
+                            if ($periodIncludesToday) {
+                                $query->orWhere('scheduled_date', '<', $from);
+                            }
+                        });
+                });
+            })
             ->when($petId !== null, fn (Builder $query) => $query->where('pet_id', $petId));
     }
 
@@ -170,7 +220,12 @@ class TaskProgressService
             return false;
         }
 
-        return $task->scheduled_time < $now->format('H:i:s');
+        $scheduledAt = CarbonImmutable::parse(
+            $date.' '.$task->scheduled_time,
+            $now->getTimezone(),
+        );
+
+        return $scheduledAt->lessThan($now);
     }
 
     private function eventAt(Task $task): ?string

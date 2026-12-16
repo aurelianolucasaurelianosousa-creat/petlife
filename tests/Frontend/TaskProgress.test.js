@@ -4,13 +4,29 @@ import { nextTick } from 'vue';
 import TaskProgressPage from '../../resources/js/Pages/TaskProgress/Index.vue';
 import PetLayout from '../../resources/js/Layouts/PetLayout.vue';
 
+const { inertiaEventHandlers, mockRouter } = vi.hoisted(() => {
+    const handlers = new Map();
+
+    return {
+        inertiaEventHandlers: handlers,
+        mockRouter: {
+            post: vi.fn(),
+            on: vi.fn((event, handler) => {
+                handlers.set(event, handler);
+
+                return () => handlers.delete(event);
+            }),
+        },
+    };
+});
+
 vi.mock('@inertiajs/vue3', () => ({
     Head: { template: '<span />' },
     Link: {
         props: ['href'],
         template: '<a :href="href"><slot /></a>',
     },
-    router: { post: vi.fn() },
+    router: mockRouter,
     usePage: () => ({ props: {} }),
 }));
 
@@ -84,6 +100,8 @@ function buttonWithText(wrapper, text) {
 }
 
 beforeEach(() => {
+    inertiaEventHandlers.clear();
+    mockRouter.on.mockClear();
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(progressResponse())));
 });
 
@@ -120,10 +138,210 @@ describe('TaskProgress page', () => {
         expect(wrapper.text()).toContain('Atrasadas');
         expect(wrapper.text()).toContain('Canceladas');
         expect(wrapper.text()).toContain('33,3%');
+        expect(wrapper.text()).toContain('Concluídas ÷ (concluídas + canceladas)');
         expect(wrapper.text()).toContain('Dar banho');
         expect(wrapper.text()).toContain('Concluída em');
-        expect(wrapper.text()).toContain('O período considera a data agendada da tarefa');
+        expect(wrapper.text()).toContain('O período usa a data de conclusão ou cancelamento');
         expect(wrapper.get('#progress-pet').text()).toContain('Luna (arquivado)');
+
+        wrapper.unmount();
+    });
+
+    it('displays zero percent when there are no resolved tasks', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(progressResponse({
+            metrics: {
+                completed: 0,
+                pending: 2,
+                overdue: 1,
+                canceled: 0,
+                completion_rate: 0,
+            },
+        }))));
+        const wrapper = mountPage();
+
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('0%');
+
+        wrapper.unmount();
+    });
+
+    it('renders future pending tasks separately from overdue pending tasks', async () => {
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(progressResponse({
+            metrics: {
+                completed: 0,
+                pending: 2,
+                overdue: 1,
+                canceled: 0,
+                completion_rate: 0,
+            },
+            history: {
+                data: [
+                    {
+                        ...progressResponse().history.data[0],
+                        id: 10,
+                        title: 'Consulta futura',
+                        status: 'pending',
+                        scheduled_date: '2026-12-20',
+                        scheduled_time: '10:00',
+                        is_overdue: false,
+                    },
+                    {
+                        ...progressResponse().history.data[0],
+                        id: 11,
+                        title: 'Dose atrasada',
+                        status: 'pending',
+                        scheduled_date: '2026-11-30',
+                        scheduled_time: '09:00',
+                        is_overdue: true,
+                    },
+                ],
+                links: { next: null },
+            },
+        }))));
+        const wrapper = mountPage();
+
+        await flushPromises();
+
+        expect(wrapper.text()).toContain('Consulta futura');
+        expect(wrapper.text()).toContain('Dose atrasada');
+        expect(wrapper.findAll('article').some((article) => (
+            article.text().includes('Consulta futura')
+            && article.text().includes('Pendente')
+            && !article.text().includes('Atrasada')
+        ))).toBe(true);
+        expect(wrapper.findAll('article').some((article) => (
+            article.text().includes('Dose atrasada')
+            && article.text().includes('Pendente')
+            && article.text().includes('Atrasada')
+        ))).toBe(true);
+
+        wrapper.unmount();
+    });
+
+    it('refreshes pending and overdue indicators when returning to the page', async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(jsonResponse(progressResponse({
+                metrics: {
+                    completed: 0,
+                    pending: 0,
+                    overdue: 0,
+                    canceled: 0,
+                    completion_rate: 0,
+                },
+            })))
+            .mockResolvedValueOnce(jsonResponse(progressResponse({
+                metrics: {
+                    completed: 0,
+                    pending: 2,
+                    overdue: 1,
+                    canceled: 0,
+                    completion_rate: 0,
+                },
+            })));
+        vi.stubGlobal('fetch', fetchMock);
+        const wrapper = mountPage();
+
+        await flushPromises();
+        window.dispatchEvent(new Event('focus'));
+        await flushPromises();
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(wrapper.findAll('section[aria-label="Indicadores de tarefas"] article')[1].text()).toContain('2');
+        expect(wrapper.findAll('section[aria-label="Indicadores de tarefas"] article')[2].text()).toContain('1');
+
+        wrapper.unmount();
+    });
+
+    it('refreshes metrics and history after returning through Inertia navigation', async () => {
+        const fetchMock = vi.fn()
+            .mockResolvedValueOnce(jsonResponse(progressResponse({
+                metrics: {
+                    completed: 0,
+                    pending: 2,
+                    overdue: 1,
+                    canceled: 0,
+                    completion_rate: 0,
+                },
+                history: {
+                    data: [{
+                        ...progressResponse().history.data[0],
+                        id: 21,
+                        title: 'Tarefa pendente',
+                        status: 'pending',
+                        is_overdue: true,
+                    }],
+                    links: { next: null },
+                },
+            })))
+            .mockResolvedValueOnce(jsonResponse(progressResponse({
+                metrics: {
+                    completed: 1,
+                    pending: 1,
+                    overdue: 1,
+                    canceled: 1,
+                    completion_rate: 0.5,
+                },
+                history: {
+                    data: [
+                        {
+                            ...progressResponse().history.data[0],
+                            id: 21,
+                            title: 'Tarefa cancelada',
+                            status: 'canceled',
+                            event_at: '2026-12-04T12:00:00.000000Z',
+                        },
+                        {
+                            ...progressResponse().history.data[0],
+                            id: 22,
+                            title: 'Tarefa concluída',
+                            status: 'completed',
+                            event_at: '2026-12-04T11:00:00.000000Z',
+                        },
+                        {
+                            ...progressResponse().history.data[0],
+                            id: 23,
+                            title: 'Tarefa pendente',
+                            status: 'pending',
+                            is_overdue: true,
+                        },
+                    ],
+                    links: { next: null },
+                },
+            })));
+        vi.stubGlobal('fetch', fetchMock);
+        const wrapper = mountPage();
+
+        await flushPromises();
+        const navigateHandler = inertiaEventHandlers.get('navigate');
+        expect(navigateHandler).toBeTypeOf('function');
+
+        navigateHandler({
+            detail: {
+                type: 'visit',
+                page: { url: '/tasks' },
+            },
+        });
+        await flushPromises();
+        expect(fetchMock).toHaveBeenCalledOnce();
+
+        navigateHandler({
+            detail: {
+                type: 'history',
+                page: { url: '/task-progress?from=2026-12-01&to=2026-12-04' },
+            },
+        });
+        await flushPromises();
+
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        const indicatorCards = wrapper.findAll('section[aria-label="Indicadores de tarefas"] article');
+        expect(indicatorCards[0].text()).toContain('1');
+        expect(wrapper.findAll('section[aria-label="Indicadores de tarefas"] article')[1].text()).toContain('1');
+        expect(indicatorCards[2].text()).toContain('1');
+        expect(wrapper.findAll('section[aria-label="Indicadores de tarefas"] article')[3].text()).toContain('1');
+        expect(wrapper.text()).toContain('Tarefa cancelada');
+        expect(wrapper.text()).toContain('Tarefa concluída');
+        expect(wrapper.text()).toContain('Tarefa pendente');
 
         wrapper.unmount();
     });

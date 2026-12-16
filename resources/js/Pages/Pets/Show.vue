@@ -16,6 +16,10 @@ const props = defineProps({
         type: Object,
         required: true,
     },
+    experience: {
+        type: Object,
+        required: true,
+    },
     progress: {
         type: Object,
         required: true,
@@ -31,6 +35,7 @@ const props = defineProps({
 })
 
 const archiveForm = useForm({});
+const deleteForm = useForm({});
 const feedForm = useForm({});
 const waterForm = useForm({});
 
@@ -162,6 +167,12 @@ function archivePet() {
     }
 }
 
+function permanentlyDeletePet() {
+    if (window.confirm(`Tem certeza que deseja excluir permanentemente ${props.pet.name} (ID ${props.pet.id})? Esta ação não pode ser desfeita e apagará o histórico e os dados associados a este pet.`)) {
+        deleteForm.delete(`/pets/${props.pet.id}/permanent`);
+    }
+}
+
 function feedPet() {
     feedForm.post(`/pets/${props.pet.id}/feed`);
 }
@@ -220,8 +231,24 @@ function givePetWater() {
                         <div class="mt-7 grid gap-3 sm:grid-cols-3">
                             <div class="rounded-2xl bg-white/10 p-4">
                                 <p class="text-xs font-bold uppercase tracking-wider text-violet-200">Nível</p>
-                                <p class="mt-2 text-lg font-bold">Indisponível</p>
-                                <p class="mt-1 text-xs text-violet-100">Sem fonte configurada</p>
+                                <p class="mt-2 text-lg font-bold">Nível {{ experience.level }}</p>
+                                <p class="mt-1 text-xs text-violet-100">{{ experience.xp }} XP total</p>
+                                <div
+                                    class="mt-3 h-2 overflow-hidden rounded-full bg-white/20"
+                                    role="progressbar"
+                                    :aria-label="`Progresso para o nível ${experience.level + 1}`"
+                                    aria-valuemin="0"
+                                    aria-valuemax="100"
+                                    :aria-valuenow="experience.xp_progress"
+                                >
+                                    <div
+                                        class="h-full rounded-full bg-amber-300 transition-all"
+                                        :style="{ width: `${experience.xp_progress}%` }"
+                                    />
+                                </div>
+                                <p class="mt-1 text-xs text-violet-100">
+                                    {{ experience.xp_progress }}/100 XP para o próximo nível
+                                </p>
                             </div>
                             <div class="rounded-2xl bg-white/10 p-4">
                                 <p class="text-xs font-bold uppercase tracking-wider text-violet-200">Humor</p>
@@ -272,6 +299,14 @@ function givePetWater() {
                                 @click="archivePet"
                             >
                                 {{ archiveForm.processing ? 'Arquivando...' : 'Arquivar pet' }}
+                            </button>
+                            <button
+                                type="button"
+                                class="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-800 transition hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-60"
+                                :disabled="deleteForm.processing"
+                                @click="permanentlyDeletePet"
+                            >
+                                {{ deleteForm.processing ? 'Excluindo...' : 'Excluir pet' }}
                             </button>
                         </div>
                     </article>

@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Modules\Focus\Services\FocusStreakService;
 use App\Modules\Pets\Actions\ArchivePet;
 use App\Modules\Pets\Actions\CreatePet;
+use App\Modules\Pets\Actions\PermanentlyDeletePet;
 use App\Modules\Pets\Actions\RestorePet;
 use App\Modules\Pets\Actions\UpdatePet;
 use App\Modules\Pets\Enums\PetSex;
@@ -18,6 +19,7 @@ use App\Modules\Pets\Inventory\Actions\ConsumePetItem;
 use App\Modules\Pets\Needs\Services\PetNeedsReader;
 use App\Modules\Progress\PetDevelopment\Models\PetMilestone;
 use App\Modules\Progress\TaskProgress\Services\TaskProgressService;
+use App\Modules\Tasks\Enums\TaskStatus;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -84,6 +86,9 @@ class PetController extends Controller
         $pet = $user->pets()->withTrashed()->findOrFail($pet);
         Gate::authorize('view', $pet);
 
+        $experiencePoints = $pet->tasks()
+            ->where('status', TaskStatus::Completed->value)
+            ->count() * 10;
         $today = CarbonImmutable::now((string) config('app.timezone', 'America/Sao_Paulo'));
         $progress = $taskProgressService->forUser($user, [
             'from' => $today->startOfMonth()->toDateString(),
@@ -108,6 +113,11 @@ class PetController extends Controller
             'inventory' => [
                 'food_count' => $pet->inventory?->food_count ?? 0,
                 'water_count' => $pet->inventory?->water_count ?? 0,
+            ],
+            'experience' => [
+                'level' => intdiv($experiencePoints, 100) + 1,
+                'xp' => $experiencePoints,
+                'xp_progress' => $experiencePoints % 100,
             ],
             'progress' => $progress['metrics'],
             'milestones' => $milestones,
@@ -164,6 +174,18 @@ class PetController extends Controller
         $archivePet->execute($pet);
 
         return to_route('pets.index')->with('status', 'Pet arquivado. Você pode restaurá-lo quando quiser.');
+    }
+
+    public function forceDestroy(
+        Request $request,
+        string $pet,
+        PermanentlyDeletePet $permanentlyDeletePet,
+    ): RedirectResponse {
+        $pet = $request->user()->pets()->withTrashed()->findOrFail($pet);
+        Gate::authorize('forceDelete', $pet);
+        $permanentlyDeletePet->execute($pet);
+
+        return to_route('pets.index')->with('status', 'Pet e dados associados excluídos permanentemente.');
     }
 
     public function restore(Request $request, string $pet, RestorePet $restorePet): RedirectResponse

@@ -29,6 +29,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/pets', [PetController::class, 'store'])->name('pets.store');
     Route::get('/pets/{pet}/photo', [PetController::class, 'photo'])->name('pets.photo');
     Route::patch('/pets/{pet}/restore', [PetController::class, 'restore'])->name('pets.restore');
+    Route::delete('/pets/{pet}/permanent', [PetController::class, 'forceDestroy'])->name('pets.force-destroy');
     Route::post('/pets/{pet}/feed', [PetController::class, 'feed'])->name('pets.feed');
     Route::post('/pets/{pet}/water', [PetController::class, 'giveWater'])->name('pets.water');
     Route::get('/pets/{pet}/development', [PetDevelopmentPageController::class, 'show'])->name('pets.development.index');
