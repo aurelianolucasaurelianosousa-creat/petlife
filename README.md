@@ -1,59 +1,241 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# 🐾 PetLife
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+**PetLife** é uma aplicação web que combina organização de tarefas, gerenciamento de rotina e gamificação por meio de animais de estimação virtuais.
 
-## About Laravel
+O objetivo é ajudar os usuários a desenvolver hábitos de organização e produtividade enquanto cuidam de seus pets virtuais. A conclusão de tarefas gera recompensas que podem ser utilizadas para atender às necessidades dos animais.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## 🎯 Objetivo do projeto
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Desenvolver uma aplicação que incentive a organização pessoal e a realização de atividades diárias por meio de uma experiência interativa e gamificada.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## ✨ Funcionalidades
 
-## Learning Laravel
+### 👤 Gerenciamento de usuários
+- Cadastro e autenticação de usuários.
+- Login e logout.
+- Recuperação de senha.
+- Gerenciamento de perfil.
+- Verificação de e-mail.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+### 🐶 Gerenciamento de pets
+- Cadastro de animais virtuais.
+- Personalização do nome e das informações do pet.
+- Adição de imagem.
+- Arquivamento e restauração de animais.
+- Exclusão permanente.
 
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+### 📋 Gerenciamento de tarefas
+- Criação, edição e conclusão de tarefas.
+- Cancelamento de tarefas.
+- Organização por data e horário.
+- Associação de tarefas aos pets.
+- Suporte a tarefas recorrentes.
 
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
+### 🎮 Gamificação e recompensas
+- Sistema de necessidades dos pets.
+- Controle de fome, sede e felicidade.
+- Alteração de humor conforme a felicidade.
+- Recompensas pela conclusão de tarefas.
+- Inventário de alimentos e água.
+- Utilização de itens para recuperar as necessidades dos animais.
 
-## Agentic Development
+### ⏱️ Foco e produtividade
+- Sessões de foco com durações predefinidas.
+- Categorias de estudo, trabalho e lazer.
+- Associação opcional entre sessões de foco e tarefas.
+- Acompanhamento de sequência de dias de foco.
 
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+### 📊 Acompanhamento de progresso
+- Indicadores de tarefas concluídas.
+- Acompanhamento de tarefas pendentes e atrasadas.
+- Histórico de atividades.
+- Filtros por período e animal.
+- Taxa de conclusão de tarefas.
+
+### 🏆 Desenvolvimento dos pets
+- Registro de marcos importantes.
+- Histórico de desenvolvimento dos animais.
+
+### 🎨 Interface
+- Interface responsiva.
+- Tema claro e escuro.
+- Navegação com Vue.js e Inertia.js.
+
+## 🛠️ Tecnologias utilizadas
+
+### Backend
+- PHP
+- Laravel
+- MySQL
+
+### Frontend
+- Vue.js
+- Inertia.js
+- JavaScript
+- Tailwind CSS
+- Vite
+
+### Testes
+- PHPUnit / Pest
+- Vitest
+
+### Ferramentas
+- Composer
+- Node.js
+- NPM
+- Git e GitHub
+
+## 📋 Requisitos
+
+Para executar o projeto localmente, é necessário ter:
+
+- PHP 8.3 ou superior.
+- Composer.
+- MySQL 8 ou compatível.
+- Node.js e NPM.
+- Git.
+
+## 🚀 Instalação
+
+### 1. Clone o repositório
 
 ```bash
-composer require laravel/boost --dev
-
-php artisan boost:install
+git clone https://github.com/emanuel-backend/petlife.git
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+### 2. Entre na pasta do projeto
 
-## Contributing
+```bash
+cd petlife
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+### 3. Instale as dependências do PHP
 
-## Code of Conduct
+```bash
+composer install
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+### 4. Instale as dependências do frontend
 
-## Security Vulnerabilities
+```bash
+npm install
+```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+### 5. Configure o ambiente
 
-## License
+Copie o arquivo de configuração:
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
-# petlife
+```bash
+cp .env.example .env
+```
+
+Gere a chave da aplicação:
+
+```bash
+php artisan key:generate
+```
+
+### 6. Configure o banco de dados
+
+Crie um banco de dados MySQL chamado `petlife`.
+
+Em seguida, configure as informações de conexão no arquivo `.env`:
+
+```env
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=petlife
+DB_USERNAME=seu_usuario
+DB_PASSWORD=sua_senha
+```
+
+Substitua os campos de usuário e senha pelas credenciais do seu MySQL.
+
+### 7. Execute as migrations
+
+```bash
+php artisan migrate
+```
+
+### 8. Execute o projeto
+
+Abra dois terminais na pasta do projeto.
+
+**Terminal 1 — Backend:**
+
+```bash
+php artisan serve
+```
+
+**Terminal 2 — Frontend:**
+
+```bash
+npm run dev
+```
+
+Acesse a aplicação pelo endereço:
+
+```text
+http://localhost:8000
+```
+
+## 🧪 Testes
+
+Para executar os testes automatizados do backend:
+
+```bash
+php artisan test
+```
+
+Para executar os testes do frontend:
+
+```bash
+npm test -- --run
+```
+
+## 📁 Organização do projeto
+
+O backend utiliza uma organização modular para separar responsabilidades e facilitar a manutenção.
+
+Principais diretórios:
+
+```text
+app/
+├── Modules/
+│   ├── Focus/
+│   ├── Pets/
+│   ├── Progress/
+│   └── Tasks/
+├── Models/
+└── Providers/
+
+resources/
+└── js/
+    ├── Components/
+    ├── Layouts/
+    └── Pages/
+
+database/
+├── factories/
+├── migrations/
+└── seeders/
+
+tests/
+├── Feature/
+└── Frontend/
+```
+
+## 💡 Proposta do PetLife
+
+O PetLife busca transformar a organização da rotina em uma experiência mais motivadora.
+
+Em vez de utilizar apenas listas tradicionais de tarefas, o usuário acompanha seu progresso e recebe recompensas que contribuem para o cuidado do seu animal virtual.
+
+A proposta é unir produtividade, organização e gamificação em uma única aplicação.
+
+## 👨‍💻 Autor
+
+**Emanuel Santos da Silva**
+
+Projeto desenvolvido para fins educacionais e de aprimoramento de conhecimentos em desenvolvimento web.
