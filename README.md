@@ -135,7 +135,7 @@ Gere a chave da aplicação:
 php artisan key:generate
 ```
 
-### 6. Configure o banco de dados
+### 6. Configure o banco de daO terminal está aguardando autenticação do sudo. Digite a senha diretamente no prompt do terminal — não a envie aqui. Quando terminar, avise para eu continuar: verificar o schdos
 
 Crie um banco de dados MySQL chamado `petlife`.
 
@@ -234,8 +234,10 @@ Em vez de utilizar apenas listas tradicionais de tarefas, o usuário acompanha s
 
 A proposta é unir produtividade, organização e gamificação em uma única aplicação.
 
-## 👨‍💻 Autor
+## 👨‍💻 Autores
 
 **Emanuel Santos da Silva**
+**Lucas Aureliano Sousa**
+
 
 Projeto desenvolvido para fins educacionais e de aprimoramento de conhecimentos em desenvolvimento web.
